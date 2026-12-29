@@ -191,7 +191,8 @@ TIER_STILL_READY = 1  # Ready, no allocation: sized from what is left, after Gro
 _ABSTAIN_SUPPRESSION = frozenset({"fit_unknown", "beta_unknown", "fit_unpriced", "sector_unknown",
                                   group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED})
 _ABSTAIN_HOLD = frozenset({"tone_unread", "macro_unread", "macro_unknown_sector", "trades_unread",
-                           "earnings_unknown", "trend_unread", "stretch_unread", "check_failed"})
+                           "earnings_unknown", "trend_unread", "stretch_unread", "check_failed",
+                           "fund_bar_unread"})   # EtfBuyBarSplit: a fund check that couldn't run
 # A DATA_UNAVAILABLE card is no call at all. A "stale" hold (`entry_eligibility.data_trust_hold`) is
 # an abstention only for its cached-data fallback (`stale_as_of`: no gate value); the card's
 # hold_kind is the check ("stale") for both kinds, and a fundamentals-age hold (`fund_age`) carries

@@ -39,7 +39,7 @@ from stock_analyzer.rr_readout import fmt_ratio_vs
 from tests._ast_cache import shared_tree
 from tests.test_buy_decision import (
     TICKER as BD_TICKER, TODAY as BD_TODAY, _book, _bundle as _bd_bundle,
-    _etf_bundle as _bd_etf_bundle, _run, _sctx,
+    _etf_bundle as _bd_etf_bundle, _run, _run_for, _sctx,
 )
 from tests.test_redeploy_buy_check import (
     SEC as RB_SEC, TODAY as RB_TODAY, _bundle as _rb_bundle, _decide as _rb_decide,
@@ -539,8 +539,8 @@ def _bd_stretched(price=108.0, df=None, etf=False):
             "df": calm_df(end=date(2026, 12, 18)) if df is None else df}
 
 
-def _bd_run():
-    r = _run()
+def _bd_run(bundle=None):
+    r = _run_for(bundle)
     r["run_ctx"] = {**r["run_ctx"], "as_of": BD_TODAY}
     return r
 
@@ -552,7 +552,7 @@ def _budget(grow_tickers=()):
 def _bd_decide(bundle, book=None, **kw):
     return bd.decide(ticker=BD_TICKER, bundle=bundle, sctx=_sctx(), news_items=[
         {"title": "Fine quarter", "compound": 0.3}],
-        book=book or _book(budget=_budget(), allocs={}), run=_bd_run(), today=BD_TODAY,
+        book=book or _book(budget=_budget(), allocs={}), run=_bd_run(bundle), today=BD_TODAY,
         now_et=datetime(2026, 12, 21, 10, 5, tzinfo=ET), epoch=7, **kw)
 
 

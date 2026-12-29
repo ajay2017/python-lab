@@ -38,7 +38,8 @@ from stock_analyzer import trend_hold as th
 from stock_analyzer import watchlist_advisor as wa
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import (
-    EARNINGS_IMMINENT_DAYS, PORTFOLIO_BETA_CEILING, SECTOR_CEILING, TICKER_BETA_CRITICAL,
+    COMPOSITE_STRONG_BUY, EARNINGS_IMMINENT_DAYS, ETF_AUM_THIN_FLOOR_USD,
+    PORTFOLIO_BETA_CEILING, SECTOR_CEILING, TICKER_BETA_CRITICAL,
 )
 from tests._ast_cache import shared_tree
 from tests.test_trend_hold_a1 import CLEAR_S, HOLD_S, UNKNOWN_S
@@ -88,9 +89,14 @@ def _bundle(label="Buy", beta=1.0, earnings=None, **over):
     return b
 
 
-def _etf_bundle(label="Buy", beta=1.0):
+def _etf_bundle(label="Buy", beta=1.0, total=COMPOSITE_STRONG_BUY + 5.0, aum=None):
+    """A fund bundle that clears the fund buy bar by default (EtfBuyBarSplit C2b: composite above
+    COMPOSITE_STRONG_BUY, fund assets above the floor); pass ``total`` / ``aum`` for a fund that
+    doesn't. ``aum=None`` reads as the floor plus one."""
     return {"asset_type": ASSET_TYPE_ETF, "sector": "", "fundamentals_available": False,
-            "etf_available": True, "etf_total": 70.0, "etf_rec": {"label": label},
+            "etf_available": True, "etf_total": total, "etf_rec": {"label": label},
+            "etf_facts": {"total_assets": (ETF_AUM_THIN_FLOOR_USD + 1.0 if aum is None else aum)},
+            "stale_as_of": None,
             "earnings": None, "risk_metrics": {"beta": beta},
             "current_price": 100.0, "stop": 95.0,
             "targets": {"base": 112.5, "base_source": "analyst"}}
@@ -132,12 +138,30 @@ def _run(tone=FLAT, macro=CLEAR_MAP, trades_read=True, trend=CLEAR_S, sold=froze
             "sold": set(sold) if sold is not None else None}
 
 
+# A live bull read dated five minutes before NOW (Monday 10:05 ET, inside the session): the up-day
+# leg of the fund bar reads the read's own `as_of`, so a fund is decided against this by default.
+BULL_FUND = {"tone": "bull", "sp500_pct": 1.0, "available": True, "source": "live",
+             "as_of": NOW - datetime.timedelta(minutes=5)}
+
+
+def _is_fund_bundle(bundle) -> bool:
+    return isinstance(bundle, dict) and bundle.get("asset_type") == ASSET_TYPE_ETF
+
+
+def _run_for(bundle, **kw):
+    """`_run(...)` for ``bundle``: a fund is decided on the bull day above unless the test says
+    otherwise (``tone=``); a stock keeps the usual flat read, so every stock test is unchanged."""
+    if _is_fund_bundle(bundle) and "tone" not in kw:
+        kw["tone"] = BULL_FUND
+    return _run(**kw)
+
+
 def _decide(bundle=None, sctx=None, news=GOOD_NEWS, book=None, run=None, ticker=TICKER,
             epoch=EPOCH):
     return bd.decide(ticker=ticker, bundle=_bundle() if bundle is None else bundle,
                      sctx=_sctx() if sctx is None else sctx, news_items=news,
                      book=_book() if book is None else book,
-                     run=_run() if run is None else run,
+                     run=_run_for(bundle) if run is None else run,
                      today=TODAY, now_et=NOW, epoch=epoch)
 
 
@@ -187,7 +211,7 @@ def _same(bundle=None, sctx=None, news=GOOD_NEWS, book=None, run=None, **kw):
     bundle = _bundle() if bundle is None else bundle
     sctx = _sctx() if sctx is None else sctx
     book = _book() if book is None else book
-    run = _run() if run is None else run
+    run = _run_for(bundle) if run is None else run
     got = bd.decide(ticker=kw.get("ticker", TICKER), bundle=bundle, sctx=sctx,
                     news_items=news, book=book, run=run, today=TODAY, now_et=NOW,
                     epoch=kw.get("epoch", EPOCH))

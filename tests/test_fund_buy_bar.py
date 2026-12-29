@@ -4,7 +4,7 @@ answers Q1-Q3 2026-12-28).
 C1: the pure fund legs (`score_legs`, `up_day_leg`) at their boundaries, and
 the never-raises shapes. C0 parity: a fund at composite 70 on a bull day must
 not be offered a size by `buy_decision.decide`; that is the bug the page wiring
-(C2b) closes, so it is a strict xfail until then and flips when C2b lands.
+(C2b) closed (the C0 xfail marker was removed in C2b).
 """
 from __future__ import annotations
 
@@ -172,23 +172,16 @@ def test_a_fund_that_blows_up_mid_read_is_unread_with_its_own_leg():
 
 # ── C0 parity: the pages must hold a 70.0 fund on a bull day ─────────────────
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EtfBuyBarSplit C2b wires the fund bar into the pages")
 def test_c0_parity_a_70_fund_on_a_bull_day_is_not_offered_a_size():
-    """Grow Today never buys a fund under COMPOSITE_STRONG_BUY, yet at HEAD
-    `buy_decision.decide` sizes the same fund on the pages (the two-voices bug).
-
-    Passes ONLY once the fund bar is wired into the pages (EtfBuyBarSplit C2b);
-    remove the xfail marker in that commit.
-    """
+    """Grow Today never buys a fund under COMPOSITE_STRONG_BUY, so `buy_decision.decide` must
+    not size one on the pages either (the two-voices bug C0 proved; closed by C2b)."""
     from tests import test_buy_decision as tbd
     bull = {"tone": "bull", "sp500_pct": 1.0, "available": True, "source": "live",
             "as_of": None}
-    bundle = tbd._etf_bundle()
+    bundle = tbd._etf_bundle(total=70.0)
     assert bundle["etf_total"] == 70.0 and bundle["etf_total"] < _BAR
     # asset_type etf, AUM readable and above the floor: only the composite is short.
-    bundle["etf_facts"] = {"total_assets": _FLOOR + 1.0}
-    bundle["stale_as_of"] = None
+    assert bundle["etf_facts"] == {"total_assets": _FLOOR + 1.0}
     d = tbd._decide(bundle=bundle, run=tbd._run(tone=bull))
     assert d["basis"] == "etf"
     assert d["offer_size"] is False

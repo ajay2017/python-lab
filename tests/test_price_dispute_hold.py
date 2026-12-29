@@ -41,7 +41,7 @@ from stock_analyzer import watchlist_card
 from tests._ast_cache import shared_tree
 from tests.test_buy_decision import (
     NOW as BD_NOW, TICKER, TODAY as BD_TODAY, _book, _bundle as _bd_bundle,
-    _etf_bundle as _bd_etf_bundle, _rv, _run, _sctx,
+    _etf_bundle as _bd_etf_bundle, _run_for, _rv, _run, _sctx,
 )
 from tests.test_entry_stretch_live import (
     AS_OF, _FLAT, _card as _stretch_card, _entry_ctx as _stretch_entry_ctx, calm_df,
@@ -391,7 +391,7 @@ def _decide(price_check=None, bundle=None, book=None, run=None, ticker=TICKER):
     return bd.decide(ticker=ticker, bundle=_bd_bundle() if bundle is None else bundle,
                      sctx=_sctx(), news_items=[{"title": "Fine quarter", "compound": 0.3}],
                      book=_book() if book is None else book,
-                     run=_run() if run is None else run,
+                     run=_run_for(bundle) if run is None else run,
                      today=BD_TODAY, now_et=BD_NOW, epoch=7, price_check=price_check)
 
 
@@ -620,8 +620,9 @@ def test_xcheck_analysis_text_with_held_back_names():
 # ═══════════════════ 9. the pins moved by the new last check ══════════════════════════
 def test_the_default_checks_order_is_pinned_here_too():
     assert tuple(f.__name__ for f in ee.DEFAULT_CHECKS) == (
-        "check_stale", "check_tone", "check_macro", "check_news", "check_earnings",
-        "check_journal", "check_trend", "check_stretch", "check_price_dispute")
+        "check_stale", "check_fund_bar", "check_tone", "check_fund_up_day", "check_macro",
+        "check_news", "check_earnings", "check_journal", "check_trend", "check_stretch",
+        "check_price_dispute")
 
 
 # ═══════════════════ 10. AST: not wired outside the three pages ═══════════════════════

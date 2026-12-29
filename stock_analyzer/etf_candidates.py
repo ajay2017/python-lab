@@ -219,9 +219,12 @@ def etf_newpick_eligible(bundle: "dict | None", tone: str) -> "tuple[bool, str |
     if s["state"] == "not_fund":  # reached only by a non-dict mapping bundle; fail closed
         return False, "not classified as an ETF"
     # Structural refusal: anything that is not "clear" or a policy "hold" (an unread leg, a
-    # fallback leg, a state this code does not know) refuses; only the AUM floor hold is
-    # decided here (Grow's order is total -> AUM -> tone -> score).
-    if s["state"] not in ("clear", "hold") or s["leg"] == _fund_buy_bar.LEG_AUM_LOW:
+    # fallback leg, a state this code does not know) refuses, and so does every "hold" that is
+    # not the score leg (the AUM floor, or a hold leg this code does not know: it never falls
+    # through to a pass). Only the score hold waits for the up-day leg (Grow's order is
+    # total -> AUM -> tone -> score).
+    if s["state"] not in ("clear", "hold") or (
+            s["state"] == "hold" and s["leg"] != _fund_buy_bar.LEG_SCORE):
         return False, _LEGACY_DATA_REASONS.get(s["leg"], "ETF composite unavailable")
 
     if _fund_buy_bar.up_day_leg(tone)["state"] != "clear":

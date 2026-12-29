@@ -97,7 +97,10 @@ def decision_line(decision, *, view, held_sell, breach_caption) -> "dict | None"
             # sold state keeps the view's own Act Today line; every other state is the view).
             if hs.get("state") == "breached":
                 return _held_sell_line(hs, view, breach_caption)
-        if view.get("badge") in _BANNER_BADGES:
+        # EtfBuyBarSplit C2b: a fund's grey "Not a buy" / "No decision" from the entry hold
+        # (by "entry_hold") carries the hold banner's own body (reason, "Also:", "Clears
+        # when:"), never Research-only wording, so Analysis keeps it too.
+        if view.get("badge") in _BANNER_BADGES or view.get("by") == "entry_hold":
             return _line(title, tone, view.get("body"), view.get("source"))
         return _line(title, tone)
     except Exception:

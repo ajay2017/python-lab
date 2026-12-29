@@ -176,7 +176,16 @@ def test_c5b_an_enter_now_card_gains_the_room_stamps_and_other_actions_do_not():
 
 
 def test_c5b_an_etf_bundle_is_stamped_sector_exempt():
-    etf = dict(CASES["enter_now"], data=_bundle(asset_type="etf"), group_read=_OK_READ)
+    # EtfBuyBarSplit C2b: an etf-tagged bundle that reads equity basis meets the fund buy bar on the
+    # Watchlist's entry check, so this one clears it (composite, fund size) and is read on an up day.
+    from stock_analyzer.constants import ETF_AUM_THIN_FLOOR_USD
+    bull = {**FLAT, "tone": "bull", "sp500_pct": 1.0,
+            "as_of": datetime.datetime(2026, 12, 24, 9, 40,
+                                       tzinfo=datetime.timezone(datetime.timedelta(hours=-5)))}
+    rc = ee.watchlist_run_ctx(bull, [], TODAY, NOW, trades_read=True, trend_state=None)
+    etf = dict(CASES["enter_now"], run_ctx=rc, group_read=_OK_READ,
+               data=_bundle(asset_type="etf", etf_total=80.0,
+                            etf_facts={"total_assets": ETF_AUM_THIN_FLOOR_USD + 1.0}))
     card = _new(etf)
     assert card["action"] == "ENTER_NOW" and card["sector_exempt"] is True
 

@@ -34,6 +34,8 @@ from stock_analyzer import buy_size
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import entry_rr_hold
+from stock_analyzer import etf_candidates as _etf_candidates
+from stock_analyzer import fund_buy_bar as _fund_buy_bar
 from stock_analyzer import entry_stretch as _entry_stretch
 from stock_analyzer import hold_reasons as _hold_reasons
 from stock_analyzer import leverage_limits as _leverage_limits
@@ -164,6 +166,31 @@ def held_add_for(ticker, book, *, today, now_et, epoch) -> dict:
         now_et=now_et)
 
 
+def fund_ctx_for(tk, book, lane_budget, today, price_held) -> dict:
+    """``entry_check``'s ``fund_ctx`` for ONE not-held fund (EtfBuyBarSplit), always a dict
+    that carries a ``"group"`` key: ``{"listed": entry_rr_hold.grow_listed(...) (True / False /
+    None), "group": etf_candidates.held_group_state(...)}``. ``lane_budget`` is
+    ``entry_rr_hold.lane_budget``'s result (Home's budget cache, trusted only for today and the
+    current epoch) and ``price_held`` the same set ``in_lane`` read, so the page's list read and
+    its lane read never disagree. ``book["etf_registry"]`` (app.py ``_buy_book_inputs``) absent =
+    the surface doesn't carry the registry (group None = D-G not wired); the held set is the
+    priced holdings plus every ticker Home last saw held (an unpriced holding still counts as
+    held, as Grow Today's own held tickers do). Never raises: any failure reads the group as
+    unread (the fund then holds as "No decision", never silently clear)."""
+    try:
+        held_all = set(book["held_set"])
+        last = book.get("last_held")
+        if isinstance(last, (list, tuple, set, frozenset)):
+            held_all |= {str(t).strip().upper() for t in last}
+        return {"listed": entry_rr_hold.grow_listed(tk, lane_budget, today,
+                                                    price_held=price_held),
+                "group": _etf_candidates.held_group_state(tk, book.get("etf_registry"),
+                                                          held_all)}
+    except Exception:
+        return {"listed": None,
+                "group": {"state": "unread", "why": "the fund list couldn't be read"}}
+
+
 def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
            price_check=None, group_behind_hold: bool = False) -> dict:
     """The decision dict for one ticker (``analysis_entry_decision``'s keys plus the
@@ -205,17 +232,21 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
         # not-held Buy / Strong Buy, `analysis_needs_check`): a held name's add is Grow's call, a
         # Hold / Sell has no entry. ONE shared helper builds the set (also used by redeploy).
         _needs_check = _entry_elig.analysis_needs_check(basis, label, held)
+        _price_held = entry_rr_hold.price_held_for(
+            book.get("budget"), today, tk, price_check, _needs_check)
         _lane = entry_rr_hold.in_lane(
-            tk, _lane_budget, book.get("allocs"), today,
-            price_held=entry_rr_hold.price_held_for(
-                book.get("budget"), today, tk, price_check, _needs_check))
+            tk, _lane_budget, book.get("allocs"), today, price_held=_price_held)
+        # EtfBuyBarSplit: a NOT-held fund's two page-level inputs (listed on today's Home Grow
+        # list; D-G, a held fund on the same index). A stock or a held name passes None.
+        _fund_ctx = (fund_ctx_for(tk, book, _lane_budget, today, _price_held)
+                     if basis == "etf" and not held else None)
         out = _entry_elig.analysis_entry_decision(
             bundle=bundle, basis=basis, label=label, held=held,
             run_ctx=run["run_ctx"], sector=sctx["sector"],
             classified=sctx["classified"], news_items=news_items,
             earnings=bundle.get("earnings"), today=today, ticker=ticker,
             sector_error=sctx.get("error") is True, grow_lane=_lane,
-            price_check=price_check)
+            price_check=price_check, fund_ctx=_fund_ctx)
         # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
         # Holdings state first (D4): when the book can't be read, no ticker gets a
         # size -- a held name would otherwise be sized as a fresh entry. Then, for
@@ -678,6 +709,21 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                      by="buy")
     b = _entry_elig.analysis_hold_banner(d, tone_state, home_state, trend_state)
     if b is not None:
+        # EtfBuyBarSplit: a fund the bar rules out is "Not a buy" (grey), not "Not an entry
+        # today": a policy fund_bar hold ANYWHERE in the holds (an earlier stale hold can bind
+        # first; the banner already takes its words from the fund hold). A fund whose check
+        # couldn't run (fund_bar_unread binding) is "No decision". The up-day hold keeps the
+        # amber "Not an entry today" below: it clears the same session.
+        _holds = d.get("holds")
+        _holds = _holds if isinstance(_holds, list) else []
+        if any(isinstance(h, dict) and h.get("check") == _fund_buy_bar.CHECK_FUND_BAR
+               for h in _holds):
+            return _view("Not a buy", "grey", b["title"], b["body"], b.get("source"),
+                         by="entry_hold")
+        _bind = d.get("hold")
+        if isinstance(_bind, dict) and _bind.get("check") == _fund_buy_bar.CHECK_FUND_BAR_UNREAD:
+            return _view("No decision", "grey", b["title"], b["body"], b.get("source"),
+                         by="entry_hold")
         return _view("Not an entry today", "amber", b["title"], b["body"], b.get("source"),
                      by="entry_crashed" if d.get("crashed") is True else "entry_hold")
     return _view("No decision", "grey",

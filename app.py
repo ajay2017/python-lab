@@ -5945,6 +5945,19 @@ def _cached_sp500_read() -> dict:
     return {"pct": _pct, "read_at": _now_et()}
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_etf_registry() -> dict:
+    """The owner-curated `etf_registry` payload ({group: [tickers]}) for the buy pages' fund bar
+    (EtfBuyBarSplit: the D-G same-index leg, `buy_decision.fund_ctx_for`). RAISES when the registry
+    can't be read (an error string or a None payload), so a failed read is never cached
+    (st.cache_data does not cache an exception): `_buy_book_inputs` then says "unread" and a
+    not-held fund reads "No decision", never "no group held"."""
+    _payload, _as_of, _err = reference_data.resolve_universe_or_none("etf_registry")
+    if _err or _payload is None:
+        raise RuntimeError(str(_err) if _err else "etf_registry payload is missing")
+    return _payload
+
+
 @st.cache_data(ttl=45, show_spinner=False)
 def _cached_live_prices(tickers_tuple: tuple) -> dict[str, dict]:
     return fetch_live_prices(list(tickers_tuple))
@@ -6640,7 +6653,7 @@ def _trend_state_now() -> dict:
 def _buy_book_inputs() -> dict:
     """The book / Grow Today inputs the shared per-ticker buy decision reads
     (Option B C1a: moved verbatim from the 📈 Analysis page; the decision itself is
-    `stock_analyzer/buy_decision.py`). Render-only I/O: `{pdf, held_set, last_held,
+    `stock_analyzer/buy_decision.py`). Render-only I/O: `{pdf, held_set, last_held, etf_registry,
     holdings_state, unpriced, memo, grow, built_at, beta_fit, book_state, group_read, budget,
     allocs}`; `book_state` is `_current_book_state(memo)` (A6 C7)."""
     _an_pdf = st.session_state.get("_port_df_enriched", pd.DataFrame())
@@ -6687,7 +6700,16 @@ def _buy_book_inputs() -> dict:
         _an_beta_fit = redeploy_buy_check.beta_fit_inputs(
             _an_risk_cache, _an_last_held, _an_pdf,
             cost_rows=st.session_state.get("holdings_df"))
+    # EtfBuyBarSplit: the fund registry for the D-G same-index leg (a not-held fund meets the
+    # same screen 🏠 Grow Today applies). A failed read is "unread" (the fund reads "No decision"),
+    # never a clear group.
+    try:
+        _an_etf_registry = {"state": "ok", "payload": _cached_etf_registry()}
+    except Exception as _er_exc:
+        _an_etf_registry = {"state": "unread",
+                            "why": "the fund list couldn't be read" + (f" ({_er_exc})" if str(_er_exc) else "")}
     return {"pdf": _an_pdf, "held_set": _an_held_set, "last_held": _an_last_held,
+            "etf_registry": _an_etf_registry,
             "holdings_state": _an_holdings_state, "unpriced": _an_unpriced,
             "memo": _an_memo, "grow": _an_grow, "built_at": _an_built_at,
             "beta_fit": _an_beta_fit,

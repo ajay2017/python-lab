@@ -431,7 +431,7 @@ def check_price_dispute(ctx):
                              grow_lane=ctx.get("grow_lane"))
 
 
-# ── Fund buy bar (EtfBuyBarSplit C2a; wired into DEFAULT_CHECKS by C2b) ─────
+# ── Fund buy bar (EtfBuyBarSplit; C2a built, C2b wired into DEFAULT_CHECKS) ──
 def _fund_hold(leg, ticker, *, total=None, aum=None, held=None, group=None, pct=None,
                origin=None) -> dict:
     """A fund hold dict for one `fund_buy_bar` leg: its wording from `fund_buy_bar.hold_text`,
@@ -563,12 +563,14 @@ def check_fund_up_day(ctx):
             return None
 
 
-# stale -> tone -> macro -> news -> earnings -> journal -> trend -> stretch -> price_dispute. A
-# future check is one function above plus one entry here. (`check_fund_bar` and
-# `check_fund_up_day` join the tuple in EtfBuyBarSplit C2b: fund_bar after stale, fund_up_day
-# after tone.)
-DEFAULT_CHECKS = (check_stale, check_tone, check_macro, check_news, check_earnings,
-                  check_journal, check_trend, check_stretch, check_price_dispute)
+# stale -> fund_bar -> tone -> fund_up_day -> macro -> news -> earnings -> journal -> trend ->
+# stretch -> price_dispute. A future check is one function above plus one entry here.
+# (`check_fund_bar` binds before the tone and the trend, owner Q1; `check_fund_up_day` sits right
+# after `check_tone` so on a bear / unread market `check_tone` speaks once. Both return None for a
+# non-fund, so a stock's run is unchanged. EtfBuyBarSplit C2b.)
+DEFAULT_CHECKS = (check_stale, check_fund_bar, check_tone, check_fund_up_day, check_macro,
+                  check_news, check_earnings, check_journal, check_trend, check_stretch,
+                  check_price_dispute)
 
 DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 

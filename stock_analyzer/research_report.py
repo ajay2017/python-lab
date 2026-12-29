@@ -44,7 +44,8 @@ import pandas as pd
 
 from stock_analyzer import (
     analysis_fit_hold, buy_call_relay, buy_check_state, buy_decision, earnings_date,
-    entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fundamentals, group_cap,
+    entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fund_buy_bar, fundamentals,
+    group_cap,
     group_cap_surfaces, held_stop, held_stop_view, index_move, journal_read, macro_read,
     market_trend, pillar_availability, portfolio, price_dispute_hold, scan_freshness,
     sell_signal_trim, session_labels, session_phase, stale_withhold, stop_breach_text, targets,
@@ -91,6 +92,7 @@ _ROW_LABELS = {
     "stale": "Data freshness", "tone": "Market tone", "macro": "Macro calendar", "news": "News",
     "earnings": "Earnings", "journal": "Trade journal", "trend": "S&P 500 trend",
     "stretch": "Price stretch", "price_dispute": "Price cross-check",
+    "fund_bar": "Fund buy bar", "fund_up_day": "Fund up-day rule",
     "holdings": "Your holdings", "sold": "Sold today", "fit": "Portfolio fit",
     "rr": "Entry reward : risk", "group": "Correlated group", "budget": "Today's budget",
     "leverage": "Account leverage", "size": "Today's size",
@@ -439,8 +441,48 @@ def _r_price_dispute(c, e):
     return _row("price_dispute", "not_wired", "—")
 
 
+def _is_fund_row(c) -> bool:
+    return c["basis"] == "etf" or c["bundle"].get("asset_type") == ASSET_TYPE_ETF
+
+
+def _is_up_day_hold(h) -> bool:
+    """A fund hold that `check_fund_up_day` produced (its own check, or an abstention it raised
+    for an undatable market read / a crash: `origin`), as `entry_eligibility._fund_tiles` reads it."""
+    return (h.get("check") == fund_buy_bar.CHECK_FUND_UP_DAY
+            or h.get("origin") == fund_buy_bar.CHECK_FUND_UP_DAY)
+
+
+def _r_fund_bar(c, e):
+    h = next((h for h in e.holds
+              if h.get("check") in (fund_buy_bar.CHECK_FUND_BAR, fund_buy_bar.CHECK_FUND_BAR_UNREAD)
+              and not _is_up_day_hold(h)), None)
+    if h:
+        return _hold_row("fund_bar", h)
+    p = e.passed(fund_buy_bar.CHECK_FUND_BAR)
+    if p:
+        return _row("fund_bar", "pass", _txt(p.get("detail"), "the fund bar is cleared"))
+    if not _is_fund_row(c):
+        return _row("fund_bar", "not_run", f"not run: {c['T']} is not a fund")
+    return _row("fund_bar", "unread", "the fund bar's result wasn't recorded")
+
+
+def _r_fund_up_day(c, e):
+    h = next((h for h in e.holds if _is_up_day_hold(h)), None)
+    if h:
+        return _hold_row("fund_up_day", h)
+    p = e.passed(fund_buy_bar.CHECK_FUND_UP_DAY)
+    if p:
+        return _row("fund_up_day", "pass", _txt(p.get("detail"), "the fund up-day rule is cleared"))
+    if not _is_fund_row(c):
+        return _row("fund_up_day", "not_run", f"not run: {c['T']} is not a fund")
+    if e.hold(("tone", tone_freshness.CHECK_UNREAD)):
+        return _row("fund_up_day", "not_run", "not run: the market tone row above holds the name")
+    return _row("fund_up_day", "not_run", "not run: outside the session")
+
+
 _ENTRY_ROWS = {
-    "stale": _r_stale, "tone": _r_tone, "macro": _r_macro, "news": _r_news,
+    "stale": _r_stale, "fund_bar": _r_fund_bar, "tone": _r_tone, "fund_up_day": _r_fund_up_day,
+    "macro": _r_macro, "news": _r_news,
     "earnings": _r_earnings, "journal": _r_journal, "trend": _r_trend, "stretch": _r_stretch,
     "price_dispute": _r_price_dispute,
 }

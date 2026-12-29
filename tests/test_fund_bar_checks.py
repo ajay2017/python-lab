@@ -3,7 +3,7 @@
 (`fund_buy_bar.hold_text`), the banner branch, the Shares label, the gate tiles and the
 `fund_ctx` threading.
 
-Nothing here is wired into `DEFAULT_CHECKS` yet (C2b): the checks are called directly or through
+The checks are in `DEFAULT_CHECKS` since C2b; here they are called directly or through
 `entry_check(checks=...)`.
 
 Time-context matrix for the up-day leg (the read's own `as_of` is judged, never the wall clock):
@@ -669,9 +669,12 @@ def test_analysis_entry_decision_threads_fund_ctx_into_entry_check(monkeypatch):
         assert seen[-1] == want
 
 
-def test_default_checks_are_not_wired_yet_dormant_until_c2b():
-    assert ee.check_fund_bar not in ee.DEFAULT_CHECKS
-    assert ee.check_fund_up_day not in ee.DEFAULT_CHECKS
+def test_default_checks_carry_the_fund_checks_in_the_spec_order_c2b():
+    names = [f.__name__ for f in ee.DEFAULT_CHECKS]
+    assert names[:5] == ["check_stale", "check_fund_bar", "check_tone", "check_fund_up_day",
+                         "check_macro"]
+    assert ee.DEFAULT_CHECKS.index(ee.check_fund_bar) < ee.DEFAULT_CHECKS.index(ee.check_trend)
+    assert names[-1] == "check_price_dispute"
 
 
 def _imported(name):
