@@ -325,11 +325,69 @@ def test_card_text_for_a_non_buy_never_tells_the_owner_to_open_the_position(row,
     for field in ("title", "summary", "detail"):
         low = t[field].lower()
         assert not any(b in low for b in _BANNED), (field, t[field])
-    # the analysis sentences stay, and **bold** from a kept sentence is untouched
+    # WatchlistActionBoxNotDecision (owner W1 = a, 2026-12-28): the Recommended Action box of a non-buy
+    # card is the card's own decision line and nothing else; no advisor prose survives (an allowlist by
+    # construction, so a future buy sentence can't leak onto a not-a-buy card).
+    assert t["detail"] == v["line"]
+    for prose in ("setup you were waiting", "confirms the thesis", "Risk/reward is", "**", "<"):
+        assert prose not in t["detail"], prose
+
+
+def _session_cases():
+    return [
+        ("pre_open", et(2026, 12, 29, 8, 0), "Before the open"),
+        ("after_close", et(2026, 12, 29, 17, 0), "Market closed"),
+        ("half_day_after_close", et(2026, 11, 27, 14, 0), "Market closed"),
+        ("saturday", et(2026, 12, 26, 12, 0), "Market closed"),
+        ("holiday", et(2026, 12, 25, 12, 0), "Market closed"),
+        ("naive_clock", datetime.datetime(2026, 12, 29, 12, 0), "No decision"),
+    ]
+
+
+@pytest.mark.parametrize("card", [CARD, CARD_UNCHECKED], ids=["clean", "some_unchecked"])
+@pytest.mark.parametrize("case", _session_cases(), ids=lambda c: c[0])
+def test_card_text_session_box_is_the_session_line_only(case, card):
+    _, now, badge = case
+    sess = ps.session_hold(now)
+    assert sess is not None and sess["badge"] == badge
+    v = wm.card_view(None, sess)
+    t = wm.card_text(v, card)
+    assert v["badge"] == badge
+    assert t["detail"] == sess["line"] == v["line"]
+    assert "setup you were waiting" not in t["detail"]
+
+
+def test_card_text_half_day_close_names_the_real_close():
+    t = wm.card_text(wm.card_view(None, ps.session_hold(et(2026, 11, 27, 14, 0))), CARD)
+    assert t["detail"] == "No buy is sized after today's 1:00 PM ET close."
+
+
+@pytest.mark.parametrize("why", ["ceiling", "stop"])
+def test_card_text_no_share_box_is_the_no_share_line(why):
+    # a PASSTHROUGH row with no whole share takes the page's own no-share word (amber ceiling / grey stop)
+    ns = wm.no_share_view({"state": "ok"}, why, "ABC", price=100.0, portfolio_value=100000.0,
+                          net_capital=50000.0)
+    v = wm.card_view({"status": dbud.PASSTHROUGH, "ps": None, "note": "n"}, None, no_share=ns)
+    assert v["kind"] != wm.KIND_BUY and v["line"] == ns["line"]
+    assert wm.card_text(v, CARD)["detail"] == ns["line"]
+
+
+def test_card_text_missing_row_box_is_the_missing_row_note():
+    assert wm.card_text(wm.card_view(None), CARD)["detail"] == bv.MISSING_ROW_NOTE
+
+
+def test_card_text_empty_line_falls_back_to_the_badge():
+    t = wm.card_text({"kind": "not_today", "badge": "Not a buy today", "line": ""}, CARD)
+    assert t["detail"] == "Not a buy today"
+    u = wm.card_text({"kind": "no_decision"}, CARD)
+    assert u["detail"] == "No decision"
+
+
+def test_card_text_for_a_buy_keeps_the_advisors_buy_prose_byte_for_byte():
+    t = wm.card_text(wm.card_view({"status": dbud.SIZED, "ps": _ps(24), "note": "n"}), CARD)
+    assert t["detail"] == CARD["detail"]
     assert "The setup you were waiting for has arrived." in t["detail"]
-    assert "Score 78/100 confirms the thesis is intact." in t["detail"]
-    assert "Risk/reward is 2.3:1 — well above the 2:1 minimum." in t["detail"]
-    assert "**" not in t["detail"] and "<" not in t["detail"]
+    assert "**Open the position**" in t["detail"]
 
 
 def test_card_text_summary_never_repeats_the_badge():
@@ -346,13 +404,6 @@ def test_card_text_summary_never_repeats_the_badge():
     assert "Not a buy today: Not a buy today" not in a["summary"]
 
 
-def test_card_text_keeps_a_sentence_that_only_says_position_entry():
-    card = dict(CARD, detail=CARD["detail"] + " The position entry zone is wide. Hold on entry only.")
-    t = wm.card_text(wm.card_view(None), card)
-    assert "The position entry zone is wide." in t["detail"]
-    assert "Hold on entry only." not in t["detail"]
-
-
 def test_card_text_derives_the_ticker_from_the_title_when_the_card_has_none():
     c = {k: v for k, v in CARD.items() if k != "ticker"}
     assert wm.card_text(wm.card_view(None), c)["title"] == "ABC — Ready on its numbers"
@@ -366,11 +417,11 @@ def test_card_text_never_raises(junk):
                           "institutional_lens"}
 
 
-def test_the_advisors_ready_card_still_carries_the_phrases_card_text_removes():
-    src = (ROOT / "stock_analyzer" / "watchlist_advisor.py").read_text(encoding="utf-8")
-    for phrase in ("Every entry check passes: open the position today.", "**Open the position**",
-                   "Enter within today's range of"):
-        assert phrase in src, phrase
+def test_card_text_has_no_sentence_filter_left():
+    # WatchlistActionBoxNotDecision: the denylist regex over advisor prose is gone, not just unused.
+    src = (ROOT / "stock_analyzer" / "watchlist_mirror.py").read_text(encoding="utf-8")
+    for name in ("_strip_enter", "_ENTER_SENTENCE", "_SENT_SPLIT"):
+        assert name not in src, name
 
 
 # ═══ 5. buy_size.row_view / research_gate ═══════════════════════════════════════

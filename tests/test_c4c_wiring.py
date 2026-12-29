@@ -221,6 +221,7 @@ def test_watchlist_page_no_longer_says(gone):
     "back at or near its entry", "watchlist_release_offered(", "card_text(",
     '"deterioration_warning": _wl_ct["deterioration_warning"]',
     '"institutional_lens": _wl_ct["institutional_lens"]',   # WatchlistLensBesideHold app leg
+    '"detail": _wl_ct["detail"]',   # WatchlistActionBoxNotDecision: the box body is card_text's detail
 ])
 def test_watchlist_page_says(present):
     assert present in _wl_page_src()

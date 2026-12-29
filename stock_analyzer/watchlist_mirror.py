@@ -1,7 +1,8 @@
 """What 📋 Watchlist states for a Ready to Enter card once 🏠 Home's day plan is the only sizer
 (BuyWindowSplit Part 2 C4b, docs/plans/one-buy-window.md, the C4 design).
 
-Four pure pieces, none wired yet:
+Four pure pieces, wired since C4c (🏠 Home stamps the digest; `page_sizing` and the 📋 Watchlist page
+read the rest):
 
 * `digest(grow)`: a compact, cache-safe summary of 🏠 Home's budgeted Grow Today `watchlist_lane`
   (its state, banner, withdrawn / cooled / no-decision names with Home's own lines, and the tickers
@@ -12,7 +13,7 @@ Four pure pieces, none wired yet:
 * `card_view(row, session=None)`: the ONE decision a Ready card shows, from `page_sizing.plan`'s row:
   green "Ready to Enter" only when the row has a whole share.
 * `card_text(view, card)`: the card's title / summary / detail, which never tells the owner to open
-  the position unless the decision is a sized buy.
+  the position unless the decision is a sized buy (a non-buy card's detail is its decision line alone).
 
 Plain text, no dollars (shares and clock times only), so masking is unaffected. Reads of the digest and
 cache are three-state: `None` = couldn't read, never an empty container. Never raises. Imports
@@ -22,7 +23,6 @@ Decision-bearing, so it is a `_GATE_FILES` member.
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 
 from stock_analyzer import budget_view, buy_size, daily_budget, page_sizing, watchlist_lane
@@ -366,14 +366,6 @@ def card_view(row, session=None, *, no_share=None) -> dict:
 
 # ───────────────────────────── the card's words ─────────────────────────────
 _SIZING_PANEL_SENTENCE = "Use the position sizing panel above to set share count."
-_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
-# A sentence that tells the owner to enter, buy or place an entry / stop order, or claims every check
-# clears the entry: removed from a card whose decision is not a sized buy (the decision line replaces it).
-_ENTER_SENTENCE = re.compile(
-    r"open the position|open / enter|enter within today's range|every entry check passes"
-    r"|entry checks that ran pass|ready to enter|place the atr stop|\bplace (?:an? |your )?(?:entry |stop )?order"
-    r"|\b(?:buy|enter|open) (?:it |the position |this position )?(?:now|today|immediately)|\bon entry\b",
-    re.IGNORECASE)
 
 
 def _card_ticker(card) -> str:
@@ -382,12 +374,6 @@ def _card_ticker(card) -> str:
         return t
     title = card.get("title") if isinstance(card, dict) else None
     return _tk(str(title).split(" — ")[0]) if isinstance(title, str) else ""
-
-
-def _strip_enter(detail) -> str:
-    if not isinstance(detail, str):
-        return ""
-    return " ".join(s for s in _SENT_SPLIT.split(detail.strip()) if s and not _ENTER_SENTENCE.search(s))
 
 
 def _badge_line(badge, line) -> str:
@@ -407,9 +393,11 @@ def card_text(view, card) -> dict:
     detail are returned
     unchanged (the "Use the position sizing panel above to set share count." sentence, if present,
     becomes "Buy N shares (sized above)."), and `sized_line` is that sentence. For any other kind
-    the title is "T — Ready on its numbers", the summary is "<badge>: <line>", and the detail keeps
-    the analysis sentences with every "open the position" / "enter within today's range" / "every entry
-    check passes" / "place the ATR stop ... on entry" sentence removed (their `**` markers go with them); `sized_line` is None.
+    the title is "T — Ready on its numbers", the summary is "<badge>: <line>", and the detail (the
+    "Recommended Action" box) is the view's decision line alone, or the badge when the line is empty:
+    no advisor prose survives, so no buy sentence can reach a card whose decision is not a sized buy
+    (WatchlistActionBoxNotDecision, owner W1 2026-12-28; score and R:R stay in the card's chips and
+    "Conditions met"); `sized_line` is None.
     `deterioration_warning` is the chart caption to show under the card: for a buy, the card's own
     ENTER NOW caption; for any other kind, the card's chart-only caption (no "the composite still rates it
     ENTER NOW" clause, which would be a second voice beside the decision), or None when the card has
@@ -439,7 +427,7 @@ def card_text(view, card) -> dict:
         line = v.get("line") if isinstance(v.get("line"), str) else ""
         return {"title": f"{_card_ticker(c)} — Ready on its numbers",
                 "summary": _badge_line(badge, line),
-                "detail": _strip_enter(c.get("detail")), "sized_line": None,
+                "detail": line if line else badge, "sized_line": None,
                 "deterioration_warning": (c.get("deterioration_chart_only")
                                           if isinstance(c.get("deterioration_chart_only"), str) else None),
                 "institutional_lens": None}
