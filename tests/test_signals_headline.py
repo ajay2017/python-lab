@@ -1,6 +1,7 @@
 """Signals headline decision (bug register Bal / Reb)."""
 import ast
 import math
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from stock_analyzer import held_stop_wiring as hsw
 from stock_analyzer import portfolio as pf
 from stock_analyzer import signals_headline as sh
 from stock_analyzer import stop_breach_text as sbt
+from stock_analyzer.market_time import ET
 from tests._ast_cache import shared_tree, source_segment
 from tests.test_held_stop_switch import _alert_df
 
@@ -176,8 +178,10 @@ def test_alerts_breached_matches_brief_breached_set(gap):
     df, _ = _alert_df(0.0 if math.isnan(gap) else gap)
     if math.isnan(gap):
         df["Gap to Stop (%)"] = float("nan")
-    marked = {a["ticker"] for a in pf.alerts(df, None) if a.get("breached")}
-    assert marked == hsw.brief_breached_set(df)
+    # one pinned clock on both sides (BreachBuildMarginSplit: a margin close breach reads the clock)
+    now = ET.localize(datetime(2026, 12, 7, 10, 0))
+    marked = {a["ticker"] for a in pf.alerts(df, None, now_et=now) if a.get("breached")}
+    assert marked == hsw.brief_breached_set(df, now_et=now)
 
 
 # ── app wiring ───────────────────────────────────────────────────────────────

@@ -887,8 +887,10 @@ def alerts(
                 "level": "warning", "category": "stop", "ticker": ticker,
                 "msg": f"🟡 **{ticker}** — stop data unavailable; set a manual stop in your broker",
             })
-        elif gap <= 0:
+        elif gap <= 0 or stop_breach_timing.margin_close_breach(gap, row, _now):
             # Breached (the rounded gap the Brief's breach rule uses): finding #24.
+            # BreachBuildMarginSplit: also a close breach with the price within the recovery
+            # margin above the stop, the card Act Today builds for it.
             from stock_analyzer.stop_breach_text import alert_breach_msg
             _t = stop_breach_timing.decide_for_row(row, _now)
             result.append({

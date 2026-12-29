@@ -60,6 +60,7 @@ from stock_analyzer import held_stop as hs
 from stock_analyzer import held_stop_carry as hsc
 from stock_analyzer import held_stop_floor as hsf
 from stock_analyzer.act_today_precedence import is_stop_breached
+from stock_analyzer import stop_breach_timing as _stop_breach_timing
 
 # The `floor.reason` prefix `_one` writes when the floor check itself raised (a code
 # defect, never a data state). The EOD lane turns it red (cron_runner, C3cFloorBug).
@@ -825,10 +826,16 @@ def analysis_manual_override(auto_stop, manual) -> tuple[float | None, bool]:
     return hs.compose_with_manual(_f(auto_stop), _f(mp))
 
 
-def brief_breached_set(port_df) -> set[str]:
+def brief_breached_set(port_df, now_et=None) -> set[str]:
     """Tickers whose Price is at or past their Stop by the app's own breach rule
     (`act_today_precedence.is_stop_breached`, gap rounded to
-    GAP_TO_STOP_ROUND_DECIMALS). A NaN stored gap is a data issue, never a breach."""
+    GAP_TO_STOP_ROUND_DECIMALS). A NaN stored gap is a data issue, never a breach.
+
+    `now_et` (BreachBuildMarginSplit): an aware ET clock adds the names whose gap sits above the
+    stop inside the recovery margin while the last completed close broke it
+    (`stop_breach_timing.margin_close_breach`), the same names the Brief's section 1 now builds a
+    card for, so the Home memo rebuilds when a price falls into that band.  None (the default)
+    is today's rule, unchanged."""
     if port_df is None or not isinstance(port_df, pd.DataFrame) or port_df.empty:
         return set()
     if not {"Ticker", "Price", "Stop"} <= set(port_df.columns):
@@ -839,6 +846,9 @@ def brief_breached_set(port_df) -> set[str]:
         price, stop = _f(r.get("Price")), _f(r.get("Stop"))
         gap_missing = has_gap and _f(r.get("Gap to Stop (%)")) is None
         if is_stop_breached(price, stop, gap_missing=gap_missing):
+            out.add(str(r.get("Ticker") or "").strip().upper())
+        elif now_et is not None and has_gap and _stop_breach_timing.margin_close_breach(
+                _f(r.get("Gap to Stop (%)")), r, now_et):
             out.add(str(r.get("Ticker") or "").strip().upper())
     out.discard("")
     return out

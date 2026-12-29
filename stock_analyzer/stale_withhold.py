@@ -487,12 +487,15 @@ def _withheld(item, lane, sold, *, was_sold=False) -> dict:
     return {"ticker": subj, "kind": _item_kind(item, lane), "text": txt}
 
 
-def _redecide_breach(card, subj, rows, current):
+def _redecide_breach(card, subj, rows, current, now_et=None):
     """A touched stop-breach card re-decided from the republished frame: (card_or_None,
     was_sold). A withheld card is None; `was_sold` forces the sold wording (the frame itself
     says no shares are left). A frame that is not current or not a mapping, or a name missing
     from it, withholds with the generic text: a held name can drop out of a frame on a price
-    failure, so "sold" is said only when the book's sold set names it."""
+    failure, so "sold" is said only when the book's sold set names it. `now_et` (an aware
+    datetime; None = no clock) lets a gap above 0 that `daily_briefing` still builds as a
+    breach (`margin_close_breach`: the last close broke the stop, the live price is inside the
+    recovery margin above it) stand; with None only a gap at or below 0 stands."""
     if current is not True or rows is None:
         return None, False
     row = rows.get(subj)
@@ -502,9 +505,12 @@ def _redecide_breach(card, subj, rows, current):
         gap = row[_GAP_COL]
     except (KeyError, IndexError, TypeError):
         gap = None
-    # `daily_briefing` fires a stop breach at gap <= 0, so 0 is the breach definition here,
-    # not a threshold: a gap above 0 means the new frame no longer shows the breach.
-    if not _finite(gap) or gap > 0:
+    # `daily_briefing` fires a stop breach at gap <= 0, or at a gap above 0 that is a close
+    # breach inside the recovery margin (BreachBuildMarginSplit), so 0 is the breach
+    # definition here, not a threshold: any other gap above 0 means the new frame no longer
+    # shows the breach.
+    if not _finite(gap) or (gap > 0 and not stop_breach_timing.margin_close_breach(
+            gap, row, now_et)):
         return None, False
     want = stop_breach_timing.directive(card.get("breach_timing"),
                                         trim_sizing.fmt_shares(card.get("shares")))
@@ -520,7 +526,7 @@ def _redecide_breach(card, subj, rows, current):
     return out, False
 
 
-def _filter_lists(act, review, touched, sold, rows, current):
+def _filter_lists(act, review, touched, sold, rows, current, now_et=None):
     """Pass 1 (the book rule per call) and pass 2 (the narrow sibling rule) over one pair of
     lists: (kept_act, kept_review, withheld)."""
     kept = {"act": [], "review": []}
@@ -539,7 +545,7 @@ def _filter_lists(act, review, touched, sold, rows, current):
             if scope == KEEP or (scope == NAME and not _is_touched(subj)):
                 kept[lane].append(it)
             elif scope == NAME and lane == "act" and it.get("kind") == "stop_breach":
-                new, was_sold = _redecide_breach(it, subj, rows, current)
+                new, was_sold = _redecide_breach(it, subj, rows, current, now_et)
                 if new is None:
                     withheld.append(_withheld(it, lane, sold, was_sold=was_sold))
                 else:
@@ -572,7 +578,7 @@ def _as_list(v):
     return v if isinstance(v, list) else None
 
 
-def filtered_brief(brief, book, *, frame_rows, frame_current):
+def filtered_brief(brief, book, *, frame_rows, frame_current, now_et=None):
     """(brief_or_None, withheld_or_None): the Brief with only the calls that still stand
     after the book changed, and the calls that were withheld.
 
@@ -589,7 +595,9 @@ def filtered_brief(brief, book, *, frame_rows, frame_current):
     the plain `stop_breach_timing.directive` text (a fold or cover tail rewrote it otherwise);
     a name missing from the frame is withheld with the generic text ("sold" only when the
     book's sold set names it), and one with no shares left is withheld as sold. A gap above 0
-    (no longer in breach) is withheld too. Then the narrow
+    (no longer in breach) is withheld too, except a close breach inside the recovery margin
+    (`stop_breach_timing.margin_close_breach` at `now_et`; None = no clock, so it is withheld).
+    Then the narrow
     sibling rule (OQ2): an under-reduce TIGHTEN_ONLY (`action["under_reduce"]` truthy) is
     withheld unless a kept Act item on its name is a full exit.
 
@@ -622,7 +630,7 @@ def filtered_brief(brief, book, *, frame_rows, frame_current):
         sold = _norm_names(book.get("sold"))
         rows = _norm_rows(frame_rows)
         kept_act, kept_review, withheld = _filter_lists(
-            act, review, touched, sold, rows, frame_current)
+            act, review, touched, sold, rows, frame_current, now_et)
         out = dict(brief)
         out["act_today"] = kept_act
         out["review_list"] = kept_review
@@ -643,7 +651,7 @@ def filtered_brief(brief, book, *, frame_rows, frame_current):
                         new_alts[k] = dict(v)
                         continue
                     ka, kr, _ = _filter_lists(a_list, r_list, touched, sold, rows,
-                                              frame_current)
+                                              frame_current, now_et)
                     nv = dict(v)
                     nv["act"], nv["review"] = ka, kr
                     new_alts[k] = nv
@@ -669,16 +677,17 @@ class PartialRead:
     book: dict
 
 
-def build_partial(brief, book, *, frame_rows, frame_current, view_kwargs):
+def build_partial(brief, book, *, frame_rows, frame_current, view_kwargs, now_et=None):
     """A `PartialRead` for a CHANGED book, else None (CURRENT / UNREAD / OFFLINE need none,
     and an unfilterable Brief, an offline view or any exception, including a bad
     `view_kwargs` key, reads None). `view_kwargs` are the `act_today_view` arguments other
-    than `daily_brief` / `brief_offline` (port_df_enriched, live_prices, margin_pct, now)."""
+    than `daily_brief` / `brief_offline` (port_df_enriched, live_prices, margin_pct, now).
+    `now_et` (None = no clock) is the clock `filtered_brief` re-decides a stop breach at."""
     try:
         if not isinstance(book, dict) or book.get("state") != CHANGED:
             return None
         filtered, withheld = filtered_brief(brief, book, frame_rows=frame_rows,
-                                            frame_current=frame_current)
+                                            frame_current=frame_current, now_et=now_et)
         if filtered is None or withheld is None:
             return None
         kept = _act_today_view(daily_brief=filtered, brief_offline=False, **view_kwargs)

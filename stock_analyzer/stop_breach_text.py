@@ -3,8 +3,11 @@
 A breach fires when the stored `Gap to Stop (%)` (rounded to
 `GAP_TO_STOP_ROUND_DECIMALS` in portfolio.build_portfolio_df) is <= 0, so a
 price a hair ABOVE the stop (gap rounds to +0.0%) still counts as breached.
-"below the stop" is false for that case; this module picks the sentence
-that matches the price/stop relation without changing the breach test itself.
+It also fires, with `close_breach=True`, when the last close the app has broke
+the stop and the live price sits above it inside `STOP_RECOVERY_MARGIN_PCT`
+(`stop_breach_timing.margin_close_breach`). "below the stop" is false for both
+cases; this module picks the sentence that matches the price/stop relation
+without changing the breach test itself.
 The sentence avoids "closed" because the in-app Brief passes a LIVE intraday
 price (only the premarket cron and after-close runs use a close). The stop
 label is trimmed of a trailing "stop" because portfolio.py's stop types can
@@ -42,8 +45,13 @@ def _label(stop_type) -> str:
     return t
 
 
-def breach_why(price, stop, stop_type, gap) -> str:
-    """The "why" sentence for a stop breach (see module docstring)."""
+def breach_why(price, stop, stop_type, gap, close_breach=False) -> str:
+    """The "why" sentence for a stop breach (see module docstring).
+
+    `close_breach` (BreachBuildMarginSplit): the card stands on the last close the app has (on
+    a stale row, older than the last completed session) at or below the stop while the live
+    price is above it, inside the recovery margin; the sentence says that instead of "a gap
+    that rounds to 0".  False (default) leaves every other caller unchanged."""
     try:
         gap_txt = f"{float(gap):+.{GAP_TO_STOP_ROUND_DECIMALS}f}"
     except (TypeError, ValueError):
@@ -51,6 +59,13 @@ def breach_why(price, stop, stop_type, gap) -> str:
     label = _label(stop_type)
     stop_phrase = f"the {label} stop" if label else "the stop"
     if _finite(price) and _finite(stop) and float(price) >= float(stop):
+        if close_breach:
+            return (
+                f"Price ${_money(price)} is just above {stop_phrase} "
+                f"${_money(stop)} (gap {gap_txt}%), within the "
+                f"{STOP_RECOVERY_MARGIN_PCT:g}% recovery margin, and the last "
+                f"close the app has was at or below it, so the breach stands."
+            )
         return (
             f"Price ${_money(price)} is at or just above {stop_phrase} "
             f"${_money(stop)} (gap {gap_txt}%): a gap that rounds to 0 "

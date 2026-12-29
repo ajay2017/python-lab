@@ -3752,14 +3752,19 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     items: list[dict] = []
     _now = now_et if now_et is not None else _market_time.now_et()
 
-    # 1 — Stop-loss breaches (Gap to Stop ≤ 0)
+    # 1 — Stop-loss breaches (Gap to Stop ≤ 0, or a close breach with the live price within
+    # STOP_RECOVERY_MARGIN_PCT above the stop)
     for _, row in port_df.iterrows():
         gap = _f(row.get("Gap to Stop (%)"), None)
         if gap is None:
             continue
         if skip_breach and str(row["Ticker"]).upper() in skip_breach:
             continue
-        if gap <= 0:
+        # BreachBuildMarginSplit: a gap above zero but inside the recovery margin is still a
+        # breach when the last completed close broke the stop (the view keeps it active).
+        _margin_close = (gap > 0
+                         and _stop_breach_timing.margin_close_breach(gap, row, _now))
+        if gap <= 0 or _margin_close:
             _shares = _trim_sizing.exact_shares(row)
             _bt = _stop_breach_timing.decide_for_row(row, _now)
             items.append({
@@ -3772,7 +3777,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                     _bt, _trim_sizing.fmt_shares(_shares)),
                 "why": _stop_breach_text.breach_why(
                     _f(row.get("Price")), _f(row.get("Stop")),
-                    row.get("Stop Type", ""), gap,
+                    row.get("Stop Type", ""), gap, close_breach=_margin_close,
                 ),
                 "trigger": _stop_breach_timing.trigger(_bt),
                 "weight":  _f(row.get("Weight (%)")),
@@ -4643,6 +4648,13 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         if not (0 < gap <= APPROACHING_STOP_GAP_PCT):
             continue
         ticker = str(row["Ticker"])
+        # BreachBuildMarginSplit: a name whose stop breach stands inside the recovery margin
+        # (gap above zero, last close at or below the stop) has its Act card: one name, one call.
+        # Keyed on the same test the card was built on, so no other path changes.
+        if (ticker.upper() in _breach_tickers
+                and _stop_breach_timing.margin_close_breach(
+                    gap, row, now_et if now_et is not None else _market_time.now_et())):
+            continue
         price  = _f(row.get("Price"))
         shares = _trim_sizing.exact_shares(row)
         pnl_pct = _f(row.get("P&L (%)"))

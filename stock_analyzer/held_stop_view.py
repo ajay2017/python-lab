@@ -331,13 +331,14 @@ def neg_cache_active(failed_at, now) -> bool:
 def held_exit_stop_caption(row, price, now_et=None) -> str | None:
     """Caption for the Exit Plan of a HELD name: the held stop in force (named by
     its own label), or the breach and what the Brief says. Uses the app's own
-    breach rule (`is_stop_breached`, rounded gap <= 0), never the bundle's
+    breach rule (`is_stop_breached`, rounded gap <= 0, or `margin_close_breach`: a close breach with
+    the price within the recovery margin above the stop), never the bundle's
     fresh-entry stop. None when `price` is unusable. `$` is escaped for markdown.
     `now_et` (None -> `market_time.now_et()`) is the clock the breach's sell timing is
     decided at (`stop_breach_timing`, StopBreachNextOpenInSession)."""
     from stock_analyzer import market_time
     from stock_analyzer import stop_breach_timing
-    from stock_analyzer.act_today_precedence import is_stop_breached
+    from stock_analyzer.act_today_precedence import gap_to_stop_pct, is_stop_breached
     from stock_analyzer.stop_breach_text import stop_noun
     px = _f(price)
     if px is None or px <= 0:
@@ -353,10 +354,14 @@ def held_exit_stop_caption(row, price, now_et=None) -> str | None:
         return "⚠ No stop is available for this position — set one at your broker."
     noun = stop_noun(g("Stop Type"))
     gap_missing = _f(g("Gap to Stop (%)")) is None
-    if is_stop_breached(px, stop, gap_missing=gap_missing):
+    _clock = now_et if now_et is not None else market_time.now_et()
+    # BreachBuildMarginSplit: a live price a hair above a stop whose last close broke it is the
+    # same breach Act Today sells (`margin_close_breach`), not "if a session closes below it".
+    if (is_stop_breached(px, stop, gap_missing=gap_missing)
+            or (not gap_missing and stop_breach_timing.margin_close_breach(
+                gap_to_stop_pct(px, stop), row, _clock))):
         _where = "below" if px < stop else "at or just above"
-        _t = stop_breach_timing.decide_for_row(
-            row, now_et if now_et is not None else market_time.now_et(), stop=stop)
+        _t = stop_breach_timing.decide_for_row(row, _clock, stop=stop)
         return (f"⛔ Your {noun} is breached: price \\${px:.2f} is {_where} your {noun} "
                 f"\\${stop:.2f}. Today's Brief says {stop_breach_timing.clause(_t)}.")
     return (f"📉 Your {noun}: \\${stop:.2f} — if a session closes below it, Today's Brief calls a full exit at the next open.")

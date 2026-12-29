@@ -463,7 +463,7 @@ def test_the_schema_is_78_with_the_c2_reason_first():
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
     # 79 -> 80 by A6 C2, 80 -> 81 by RiskAdvisorElevatedVsRoom C3: A6 C2's reason is now the
     # "was 80:" link, SellSignalEitherOr's the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 83  # bumped: WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 84  # bumped: BreachBuildMarginSplit (S2a), ")
     assert "; was 80: A6 C2, " in line
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line

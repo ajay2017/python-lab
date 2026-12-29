@@ -73,6 +73,7 @@ from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.data import previous_trading_day
 from stock_analyzer.market_time import ET
 from stock_analyzer.text_fmt import share_word
+from stock_analyzer.util import stop_recovery_state
 
 # cause of a breach
 CLOSE, INTRADAY, UNKNOWN = "close", "intraday", "unknown"
@@ -253,6 +254,62 @@ def decide(now_et, *, stop, last_close, last_session, stop_type=None, auto_stop=
         return {**base, "when": when}
     except Exception:
         return _no_clock("decision could not be made")
+
+
+def close_breached(row, now_et) -> bool:
+    """True only when the LAST COMPLETED close broke the stop that stood at it (BreachBuildMarginSplit).
+
+    The stop rule's own basis is a completed close, so a name whose last close was at or below
+    the stop is a breach even while the live price sits a hair above it (inside the recovery
+    margin).  Reads the row like `decide_for_row` and asks `breach_cause` with `today` = the ET
+    day of `now_et` and `expected_session` = the previous trading day, for a pre-open, in-session,
+    weekend and holiday clock alike (on those the row's "Stop Last Session" IS that session: the
+    held stop is built from bars before the ET as_of day).
+
+    AFTER THE CLOSE of a trading day the row still ends at the previous session (today's bar is
+    never in it), so it cannot show today's close; the most recent completed close is today's,
+    which the live price stands for, and a caller reaching here with a gap above zero has today's
+    close above the stop.  That is False, not a verdict read off yesterday's close.
+
+    False for a clock that is not an aware datetime, an UNKNOWN or INTRADAY cause, or any
+    exception.  Never raises."""
+    try:
+        p = session_phase.phase(now_et)["phase"]
+        if p in (session_phase.UNKNOWN, session_phase.AFTER_CLOSE):
+            return False
+        today = now_et.astimezone(ET).date()
+
+        def g(k):
+            try:
+                return _clean(row.get(k))
+            except Exception:
+                return None
+        cd = breach_cause(stop=g("Stop"), last_close=g("Stop Last Close"),
+                          last_session=g("Stop Last Session"),
+                          expected_session=previous_trading_day(today),
+                          stop_type=g("Stop Type"), auto_stop=g("Auto Stop"),
+                          manual_set_at=g("Manual Stop Set At"), stop_since=g("Stop Since"),
+                          today=today, stop_basis=g("Stop Basis"), carried=g("Stop Carried"))
+        return cd["cause"] == CLOSE
+    except Exception:
+        return False
+
+
+def margin_close_breach(gap, row, now_et) -> bool:
+    """True when a gap ABOVE the stop but inside `STOP_RECOVERY_MARGIN_PCT` is still a breach:
+    the view keeps such a card active (`util.stop_recovery_state` "active") and the last
+    completed close was at or below the stop (`close_breached`).  False for a gap at or below
+    zero (the caller's own `gap <= 0` test builds that card), a gap outside the margin, or an
+    unreadable gap.  Never raises."""
+    try:
+        g = _num(gap)
+        if g is None or g <= 0:
+            return False
+        if stop_recovery_state(g, STOP_RECOVERY_MARGIN_PCT) != "active":
+            return False
+        return close_breached(row, now_et)
+    except Exception:
+        return False
 
 
 def decide_for_row(row, now_et, *, stop=None) -> dict:
