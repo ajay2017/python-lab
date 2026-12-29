@@ -234,7 +234,11 @@ def test_snapshot_callers_pass_the_items():
                and any(isinstance(t, ast.Name) and t.id == "_snap_unchecked"
                        for t in n.targets)]
     assert len(assigns) == 1
-    assert ast.unparse(assigns[0].value) == "sell_check_notice.items(_daily_brief)"
+    _v = assigns[0].value
+    assert ast.unparse(_v.func) == "sell_check_notice.items"
+    assert [ast.unparse(a) for a in _v.args] == ["_daily_brief"]
+    # S1 (WithheldCompositeSellUnchecked): the snapshot leaves out K7 names that own an Act call
+    assert [k.arg for k in _v.keywords] == ["owned"]
 
 
 def test_snapshot_context_module_stays_pure():

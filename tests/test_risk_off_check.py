@@ -535,11 +535,12 @@ def test_every_app_build_daily_briefing_call_passes_the_risk_coverage():
 def test_home_renders_the_warning_from_the_brief_key_without_a_constants_comparison():
     # 3C C4a / C4b: the header, warning and caption read `sell_check_notice` (the one
     # decision for every sell check that couldn't fully run), not the raw Brief key.
-    i = _APP.index("_sc_items = sell_check_notice.items(_daily_brief)")
+    i = _APP.index("_sc_items = sell_check_notice.items(_daily_brief, owned=_wh_owned)")
     # 6000: sell-cards Batch 3 (2026-11-29) added the Robinhood-only header / box branches
     # between the risk-off header and the calm box; the order checked below is unchanged.
     # 7000: SellSignalEitherOr added the Sell-signal caption loop to the same stretch
-    block = _APP[i:i + 7000]
+    # 7500: S1 (WithheldCompositeSellUnchecked) added the withheld-name caption loop in the same stretch
+    block = _APP[i:i + 7500]
     # The header never says "you're set" on an unchecked day ...
     j_label = block.index('''_act_label  = "⚠️ Act Today — " + _sc_short''')
     j_set = block.index('''_act_label  = "✅ Act Today — you're set"''')
@@ -571,8 +572,9 @@ def test_the_module_is_a_gate_file():
 
 # ── fix round: Summary / dock / Home-memo wiring (source pins) ────────────────
 def test_summary_replaces_the_green_clear_and_the_zone4_no_protective_calls():
-    i = _APP.index("_sm_sc_items = sell_check_notice.items(_sm_daily_brief)")
-    block = _APP[i:i + 3200]
+    i = _APP.index("_sm_sc_items = sell_check_notice.items(")
+    # 3500: S1 (WithheldCompositeSellUnchecked) passes the Act names as owned= (a longer call)
+    block = _APP[i:i + 3500]
     # the not-an-all-clear prefix is `sell_check_notice.summary_lines` (3C C4a)
     assert "sell_check_notice.summary_lines(" in block
     assert 'st.warning(' in block

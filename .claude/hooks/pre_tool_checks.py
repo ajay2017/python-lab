@@ -1981,6 +1981,10 @@ _GATE_FILES = {
     # a wrong read buys a falling name or holds a clean one.
     "stock_analyzer/own_chart_hold.py",
     "stock_analyzer/macro_trim_pace.py",
+    # WithheldCompositeSellUnchecked S1 (2026-12-29): decides that a held name with a withheld composite
+    # has no Sell-signal decision and whether Act Today's header steps down; a wrong read passes an
+    # unchecked holding as clean, or hints at a sale beside a live stop.
+    "stock_analyzer/withheld_sell_check.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

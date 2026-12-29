@@ -38,6 +38,7 @@ from __future__ import annotations
 from stock_analyzer import benchmark_age
 from stock_analyzer import protective_coverage
 from stock_analyzer import risk_off_check
+from stock_analyzer import withheld_sell_check
 
 KIND_UNPRICED = "holding_unpriced"
 KIND_MANUAL_STOPS = "manual_stops_unread"
@@ -237,9 +238,14 @@ def _macro_unread_item(si):
     return {"kind": KIND_MACRO_UNREAD, "short": "macro calendar couldn't be read", "text": _K6_TEXT}
 
 
-def _sell_input_items(si) -> list:
-    """K1, then K2 or K3 (never both: K3's names fold into K2), then K6, from the Brief's
-    `sell_inputs` dict. [] when `si` isn't a dict (not wired)."""
+def _sell_input_items(si, owned=None) -> list:
+    """K1, then K2 or K3 (never both: K3's names fold into K2), then K6, then K7, from the Brief's
+    `sell_inputs` dict. [] when `si` isn't a dict (not wired). K7 (S1, WithheldCompositeSellUnchecked):
+    a held name whose composite score is withheld by a data OUTAGE has no Sell-signal decision; a name
+    withheld only for a short price history is a known state and says nothing here (the Act Today
+    line from `withheld_sell_check` covers it). An absent `composite_withheld` says nothing; a published
+    None (the read was unreadable) is a failed check and steps the header down. `owned` (tickers that
+    already own an active Act Today card) are left out of K7's names: the card is their decision."""
     if not isinstance(si, dict):
         return []
     out = []
@@ -256,6 +262,10 @@ def _sell_input_items(si) -> list:
     k6 = _macro_unread_item(si)
     if k6 is not None:
         out.append(k6)
+    if "composite_withheld" in si:          # absent = a Brief that didn't wire it: says nothing
+        k7 = withheld_sell_check.outage_item(si["composite_withheld"], owned=owned)
+        if k7 is not None:
+            out.append(k7)
     return out
 
 
@@ -281,9 +291,10 @@ def _premortem_item():
                      "page; if this stays, check your own exit levels.")}
 
 
-def items(daily_brief):
+def items(daily_brief, owned=None):
     """[{"kind", "short", "text"}] of the sell checks that couldn't fully run (or read old data),
-    in the order holding_unpriced, manual_stops_unread / no_stop, macro_unread, deterioration_depth_only /
+    in the order holding_unpriced, manual_stops_unread / no_stop, macro_unread, composite_withheld
+    (an outage-withheld composite, S1), deterioration_depth_only /
     deterioration_benchmark_stale, risk_off, benchmark_stale, premortem_unread. A stale VIX / S&P 500
     leg is worded INSIDE the risk_off item's text when that item exists (dropped or kept); it gets
     its own benchmark_stale item only when a kept (tripped) leg produced de-risk trims
@@ -291,13 +302,15 @@ def items(daily_brief):
     read the Brief's `sell_inputs` (missing / None = not wired: nothing is said); premortem_unread
     reads the Brief's `premortem_unread` (True only). [] when the Brief lists none; None
     when `daily_brief` is not a dict (no Brief to read: the caller's own offline /
-    not-built wording applies, never an all-clear from here)."""
+    not-built wording applies, never an all-clear from here). `owned` (tickers that already own an
+    active Act Today card; None drops nothing) is passed only to the composite_withheld item: a name
+    with its own card is not also named in a "no decision" notice."""
     try:
         if not isinstance(daily_brief, dict):
             return None
         out = []
         si = daily_brief.get("sell_inputs")
-        out.extend(_sell_input_items(si))
+        out.extend(_sell_input_items(si, owned=owned))
         basis = daily_brief.get("deterioration_basis")
         if basis == "depth_only":
             out.append({"kind": KIND_DETERIORATION, "short": DEPTH_ONLY_SHORT,

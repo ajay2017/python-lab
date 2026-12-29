@@ -3,7 +3,7 @@ and the wording fixes from the C1 / C2 review.
 
 * `sell_check_notice` words a single K1 / K3 short without a leading "the" ("ANT has no stop",
   not "the ANT has no stop"); the plural K1 text says "their".
-* `app.py` (never imported: pinned by AST / source): `_sell_inputs` always has the four keys and
+* `app.py` (never imported: pinned by AST / source): `_sell_inputs` always has the five keys and
   reads the same `_home_spy_6mo` frame the Brief uses; `_synth_sig` carries
   `_manual_stops_unreadable` (the memo hole), the stopless tickers and the 6-month last bar; both
   Brief builds pass `sell_inputs=`; `_SYNTH_SCHEMA_VER` is bumped; the risk chip is stepped down at
@@ -128,10 +128,11 @@ def _sell_inputs_dict():
     return hit[0].value
 
 
-def test_sell_inputs_always_has_exactly_the_four_keys():
+def test_sell_inputs_always_has_exactly_the_five_keys():
+    # the fifth, `composite_withheld`, is WithheldCompositeSellUnchecked (S1)
     d = _sell_inputs_dict()
     assert [k.value for k in d.keys] == [
-        "manual_stops_unread", "stopless", "unpriced", "spy_6mo_stale"]
+        "manual_stops_unread", "stopless", "unpriced", "spy_6mo_stale", "composite_withheld"]
 
 
 def test_sell_inputs_values_are_read_from_the_homes_own_inputs():
