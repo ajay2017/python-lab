@@ -1960,6 +1960,10 @@ _GATE_FILES = {
     # up day) Grow Today delegates to and every page check reads from C2; a wrong leg buys a fund
     # under the bar or holds one Grow buys.
     "stock_analyzer/fund_buy_bar.py",
+    # WatchlistLaneCall (2026-12-28; EnterNowCapturesGrowVetoed + GrowHeldNotNewNextDay): what the
+    # Watchlist lane called for each Enter Now capture, and the next-day diff that decides whether a
+    # name is newly Ready (sized) or Still Ready (unsized); a wrong tag re-announces or drops a buy.
+    "stock_analyzer/watchlist_lane_call.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

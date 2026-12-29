@@ -60,6 +60,8 @@ _UNKNOWN_REASON_TEXT = {
     eca.REASON_TRADE_DATE_UNREADABLE:
         "a buy of this name has a date that couldn't be read",
     eca.REASON_NO_CALL_DATE: "the call has no readable date",
+    eca.REASON_GROW_UNREAD_OR_UNCHECKED:
+        "🏠 Grow Today had no decision on it when the scan captured it",
 }
 
 _UNKNOWN_REASON_FALLBACK = "the call couldn't be judged"

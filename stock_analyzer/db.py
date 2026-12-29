@@ -262,6 +262,17 @@ pillar-score and sizing columns above.
 
     ALTER TABLE public.recommendations ADD COLUMN IF NOT EXISTS already_held boolean;
 
+Watchlist lane call (added 2026-12-28, EnterNowCapturesGrowVetoed + GrowHeldNotNewNextDay): what the
+Watchlist lane CALLED on an enter_now name that day (stock_analyzer/watchlist_lane_call.py owns the
+vocabulary and the two readers). `lane_call` is the grading tag (the cron and, later, the 📋 Watchlist
+page write it); `email_call` is the CRON's call (the D-B "newly Ready" diff reads it), filled by
+`update_enter_now_email_call` on a row the page wrote first. Both NULL = a legacy row (before this
+column). Optional/inert until applied, like every column above; a missing column is stripped on a
+PGRST204 and `save_recommendations` reports it in `stripped` (the cron reddens the lane).
+
+    ALTER TABLE public.recommendations ADD COLUMN IF NOT EXISTS lane_call text;
+    ALTER TABLE public.recommendations ADD COLUMN IF NOT EXISTS email_call text;
+
 Composite-weights version stamp (added 2026-09-23 — Phase 4 of the
 data-foundation strategy, docs/plans/data-foundation-strategy.md). COMPOSITE_WEIGHTS
 has changed its actual weight VALUES exactly once in this project's history
@@ -3374,9 +3385,9 @@ def save_recommendations(records: list[dict]) -> dict:
     first-seen timestamp is server-authoritative.
     """
     from stock_analyzer.constants import COMPOSITE_WEIGHTS_VERSION
-    if is_readonly(): return {"attempted": 0, "saved": 0, "error": "read-only"}  # read-only viewer: no-op
+    if is_readonly(): return {"attempted": 0, "saved": 0, "error": "read-only", "stripped": []}  # read-only viewer: no-op
     if not records or not has_db():
-        return {"attempted": 0, "saved": 0, "error": None}
+        return {"attempted": 0, "saved": 0, "error": None, "stripped": []}
     # A recommendation dated on a weekend/holiday describes a session that
     # never happened (the app recorded 250+ of these on weekend visits until
     # 2026-10-14). Dropped here, at the one write boundary every caller
@@ -3387,7 +3398,7 @@ def save_recommendations(records: list[dict]) -> dict:
     _warn_non_trading("save_recommendations", _non_trading)
     if not records:
         return {"attempted": 0, "saved": 0, "error": None,
-                "skipped_non_trading": _non_trading}
+                "skipped_non_trading": _non_trading, "stripped": []}
     def _pos_num(x):
         """float(x) if it is a usable positive number, else None."""
         try:
@@ -3416,7 +3427,9 @@ def save_recommendations(records: list[dict]) -> dict:
     # WITHOUT these keys -- PostgREST rejects an unknown column outright. When
     # any row carries one, the key goes on EVERY row of the batch (None
     # elsewhere) so the batch's key set is uniform.
-    _hold_keys = tuple(k for k in ("hold_reason", "rec_budget_state")
+    # lane_call / email_call (Watchlist lane call, 2026-12-28) ride the same rule: a key is sent only
+    # when some row of the batch carries a value, then on every row of the batch.
+    _hold_keys = tuple(k for k in ("hold_reason", "rec_budget_state", "lane_call", "email_call")
                        if any(x.get(k) is not None for x in records))
     payload = []
     for r in records:
@@ -3481,7 +3494,7 @@ def save_recommendations(records: list[dict]) -> dict:
             _hv = r.get(_hk)
             payload[-1][_hk] = str(_hv)[:200] if _hv is not None else None
     if not payload:
-        return {"attempted": 0, "saved": 0, "error": None}
+        return {"attempted": 0, "saved": 0, "error": None, "stripped": []}
     # Writer-boundary sanitize (audit 2026-10-11 Low-D): composite_score and
     # the pillar sub-scores pass through raw from callers, so ONE NaN/±inf
     # (or a numpy int, which JSON can't encode) used to fail the whole day's
@@ -3499,6 +3512,7 @@ def save_recommendations(records: list[dict]) -> dict:
     # silently stop persisting that unrelated data for the entire window until
     # its own DDL is applied, with no error surfaced (saved=N, error=None) to
     # reveal the loss.
+    _LANE_CALL_COLS = frozenset(("lane_call", "email_call"))
     _HOLD_COLS = frozenset(("hold_reason", "rec_budget_state"))
     _ASSET_TYPE_COLS = frozenset(("asset_type",))
     _WEIGHTS_VERSION_COLS = frozenset(("weights_version",))
@@ -3507,13 +3521,13 @@ def save_recommendations(records: list[dict]) -> dict:
                                    "rec_portfolio_value", "rec_sizing_version"))
     _QA_PILLAR_COLS = frozenset(("t_score", "bq_score", "val_score"))
     _F179_COLS      = frozenset(("s_score", "avg_sent"))
-    _OPTIONAL_COLS  = (_HOLD_COLS | _ASSET_TYPE_COLS | _WEIGHTS_VERSION_COLS | _ENTER_NOW_COLS
+    _OPTIONAL_COLS  = (_LANE_CALL_COLS | _HOLD_COLS | _ASSET_TYPE_COLS | _WEIGHTS_VERSION_COLS | _ENTER_NOW_COLS
                        | _F249_SIZING_COLS | _QA_PILLAR_COLS | _F179_COLS)
     # NEWEST GENERATION FIRST. The strip cascade peels one generation at a time
     # in this order, so a "rec_shares is missing" error cannot also discard the
     # pillar scores and sentiment that are already working in production. Append
     # new generations to the FRONT, never extend an existing frozenset.
-    _COL_GENERATIONS = (_HOLD_COLS, _ASSET_TYPE_COLS, _WEIGHTS_VERSION_COLS, _ENTER_NOW_COLS,
+    _COL_GENERATIONS = (_LANE_CALL_COLS, _HOLD_COLS, _ASSET_TYPE_COLS, _WEIGHTS_VERSION_COLS, _ENTER_NOW_COLS,
                         _F249_SIZING_COLS, _QA_PILLAR_COLS, _F179_COLS)
 
     def _upsert(rows):
@@ -3614,20 +3628,90 @@ def save_recommendations(records: list[dict]) -> dict:
     # ignore_duplicates compat (TypeError) is a client-library signature issue,
     # independent of which columns are present — it would raise on the very
     # first attempt below, before any stripping, so it's detected once here.
+    def _stripped_cols(sent):
+        """The optional columns the cascade dropped: keys of the batch that the retried rows lack."""
+        have = set().union(*(r.keys() for r in sent)) if sent else set()
+        want = set().union(*(r.keys() for r in payload))
+        return sorted(want - have)
+
     ok, err, used = _with_retry(_upsert, payload)
     if ok is True:
-        return {"attempted": len(used), "saved": len(used), "error": None}
+        return {"attempted": len(used), "saved": len(used), "error": None,
+                "stripped": _stripped_cols(used)}
     if ok is None:                  # TypeError compat path — fall through to insert
         ok2, err2, used2 = _with_retry(_insert, used)
         if ok2 is True:
-            return {"attempted": len(used2), "saved": len(used2), "error": None}
+            return {"attempted": len(used2), "saved": len(used2), "error": None,
+                    "stripped": _stripped_cols(used2)}
         from stock_analyzer import api_health as _ah
         _record_db_error(f"rec_log_insert: {(err2 or '')[:100]}")
-        return {"attempted": len(payload), "saved": 0, "error": (err2 or "")[:200]}
+        return {"attempted": len(payload), "saved": 0, "error": (err2 or "")[:200],
+                "stripped": _stripped_cols(used2)}
     # ok is False — upsert (including the missing-column retry cascade) still errored
     from stock_analyzer import api_health as _ah
     _record_db_error(f"rec_log_upsert: {(err or '')[:100]}")
-    return {"attempted": len(payload), "saved": 0, "error": (err or "")[:200]}
+    return {"attempted": len(payload), "saved": 0, "error": (err or "")[:200],
+            "stripped": _stripped_cols(used)}
+
+
+def update_enter_now_email_call(rec_date, calls: dict) -> dict:
+    """The cron's call on today's Enter Now rows, written onto rows the 📋 Watchlist page wrote FIRST
+    (`save_recommendations` keeps the first writer, ON CONFLICT DO NOTHING, so a page row written before
+    the 09:45 capture holds a NULL `email_call` the cron's save can no longer set). `calls` is
+    {TICKER: value}, the cron's `watchlist_lane_call.email_call_for` values.
+
+    Returns {"updated": int, "error": str | None}; never raises.
+    - read-only or no database -> {"updated": 0, "error": None}, no DB call.
+    - A column-scoped UPDATE of `email_call` ONLY, on rows where rec_type = 'enter_now', rec_date =
+      `rec_date` and the ticker is in `calls` (upper-cased); no other column is touched and no row is
+      ever inserted.
+    - UPGRADE-ONLY: a stored NULL takes any cron value; a stored value in the D-B "not called" class
+      (grow_vetoed, unchecked, ...) is upgraded ONLY to a grading-`call` value (`buy`, `scanner_go`: the
+      email then did call the name), never to held / protective / sold_today (a later buy or sale of
+      the name is not an email call). A seen value is never changed, so `buy` never becomes
+      `grow_vetoed`. Values outside the cron vocabulary are skipped.
+    - A PGRST204 naming `email_call` is {"updated": 0, "error": "column missing"}.
+    - No matching row (including a weekend / holiday `rec_date`, which `save_recommendations` never
+      stores) is {"updated": 0, "error": None}."""
+    out = {"updated": 0, "error": None}
+    try:
+        if is_readonly() or not has_db():
+            return out
+        from stock_analyzer import watchlist_lane_call as _wlc
+        rd = rec_date.isoformat() if hasattr(rec_date, "isoformat") else str(rec_date)[:10]
+        by_val: dict = {}
+        for tk, val in (calls or {}).items():
+            t = str(tk or "").strip().upper()
+            v = _wlc.normalize_tag(val)
+            if t and v in _wlc.CRON_VALUES:
+                by_val.setdefault(v, []).append(t)
+        not_called = sorted(_wlc.NOT_CALLED_VALUES)
+        n = 0
+        for val, tks in sorted(by_val.items()):
+            base = (_client().table("recommendations").update({"email_call": val})
+                    .eq("rec_type", "enter_now").eq("rec_date", rd).in_("ticker", sorted(set(tks))))
+            queries = [base.is_("email_call", "null")]                 # NULL -> any cron value
+            if val in _wlc.UPGRADE_TARGET_VALUES:                      # not called -> a call
+                queries.append(
+                    _client().table("recommendations").update({"email_call": val})
+                    .eq("rec_type", "enter_now").eq("rec_date", rd).in_("ticker", sorted(set(tks)))
+                    .in_("email_call", not_called))
+            for q in queries:
+                res = q.execute()
+                rows = getattr(res, "data", None)
+                n += len(rows) if isinstance(rows, list) else 0
+        out["updated"] = n
+        return out
+    except Exception as exc:
+        low = str(exc).lower()
+        if ("pgrst204" in low or "could not find the" in low or "does not exist" in low) \
+                and "email_call" in low:
+            return {"updated": 0, "error": "column missing"}
+        try:
+            _record_db_error(f"enter_now_email_call_update: {str(exc)[:100]}")
+        except Exception:
+            pass
+        return {"updated": out["updated"], "error": f"raised: {exc}"[:160]}
 
 
 def save_gate_suppressions(rows: list[dict]) -> dict:
@@ -4787,6 +4871,14 @@ def _load_recommendations_all_pages(start_date=None, end_date=None) -> list[dict
     return _read_all_pages(_build, _RECOMMENDATIONS_PAGE_SIZE, dedupe_key="id")
 
 
+def _backfill_lane_call_cols(df) -> None:
+    """`lane_call` / `email_call` read None on a table that doesn't have the columns yet (NULL = a
+    legacy row: graded as a call, read as seen), exactly the `asset_type` precedent below."""
+    for c in ("lane_call", "email_call"):
+        if c not in df.columns:
+            df[c] = None
+
+
 def load_recommendations(start_date=None, end_date=None) -> pd.DataFrame:
     """
     Read recommendation history. No date filter applied when start_date/
@@ -4803,7 +4895,11 @@ def load_recommendations(start_date=None, end_date=None) -> pd.DataFrame:
         return empty
     try:
         rows = _load_recommendations_all_pages(start_date, end_date)
-        return pd.DataFrame(rows) if rows else empty
+        if not rows:
+            return empty
+        df = pd.DataFrame(rows)
+        _backfill_lane_call_cols(df)
+        return df
     except Exception:
         return empty
 
@@ -4837,6 +4933,7 @@ def load_recommendations_or_none(start_date=None, end_date=None) -> pd.DataFrame
         if "asset_type" not in df.columns:
             df["asset_type"] = None
         df["asset_type"] = df["asset_type"].apply(_at.normalize)
+        _backfill_lane_call_cols(df)
         return df
     except Exception:
         return None

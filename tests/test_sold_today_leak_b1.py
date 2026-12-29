@@ -926,6 +926,7 @@ def _wle(*, trades=_UNSET, trades_exc=None, entry_context=FLAT_CTX, held=(), ctx
         P("db.load_exit_signals_or_none", return_value=pd.DataFrame())
         P("db.load_trades_or_none", return_value=trades, side_effect=trades_exc)
         P("db.load_recommendations_or_none", return_value=pd.DataFrame())
+        P("db.load_budget_allocations_or_none", side_effect=lambda day: {})   # D-B reads the prior day's allocations
         save = P("db.save_recommendations", return_value={"error": None})
         P("is_trading_day", return_value=True)
         st.enter_context(mock.patch("stock_analyzer.watchlist_card.build_watchlist_recommendation", side_effect=_build_rec))

@@ -128,6 +128,7 @@ from stock_analyzer import group_cap_surfaces
 from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane
 from stock_analyzer import watchlist_lane_checks
+from stock_analyzer import watchlist_lane_call   # WatchlistLaneCall: the D-B log line
 from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import behind_close_guard
@@ -769,6 +770,30 @@ def _log_watchlist_stretch(payload) -> None:
     except Exception as exc:  # noqa: BLE001
         try:
             _log(f"watchlist stretch line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
+def _log_watchlist_d_b(payload) -> None:
+    """Log the D-B line (`watchlist_lane_call.d_b_log_line`): the Watchlist names that are NEW today
+    because yesterday's email did not call them (Grow Today held them, or a check couldn't run), plus any
+    unknown call values read as seen. Log only and exception-safe: it never touches the lane's failures
+    or exit code. It is what the owner's live check reads."""
+    try:
+        if isinstance(payload, dict):
+            # only a name that is ALSO a new entry this run is "new today" (never an overclaim for a
+            # name that isn't Ready today); an unreadable entries list claims nothing
+            _entries = payload.get("entries")
+            _today_new = [str(e.get("ticker", "")) for e in _entries
+                          if isinstance(e, dict)] if isinstance(_entries, list) else []
+            line = watchlist_lane_call.d_b_log_line(
+                payload.get("prior_not_called"), payload.get("prior_unknown_calls"),
+                today_new=_today_new)
+            if line:
+                _log(line)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"watchlist D-B line FAILED - {str(exc)[:120]} - continuing.")
         except Exception:  # noqa: BLE001
             pass       # a broken logger must never change the lane's outcome
 
@@ -3418,6 +3443,7 @@ def _run_scan(now_et, force: bool) -> int:
             _log_watchlist_beta_read(_wle_payload)
             _log_watchlist_group(_wle_payload)
             _log_watchlist_stretch(_wle_payload)
+            _log_watchlist_d_b(_wle_payload)    # WatchlistLaneCall: new today because the email left it out
             _log_price_lines(_watchlist_price_line(_wle_payload))   # XcheckGrowTodaySize C2
             # Explicit `is None` rather than `or []` so a genuine offline
             # sentinel can never be silently collapsed into "checked, nothing new".

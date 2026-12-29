@@ -567,6 +567,7 @@ def _run_watchlist(ctx, rows, name_beta):
          patch(_H + "db.load_gate_holds_on_day_or_none", return_value={}), \
          patch(_H + "db.load_trades_or_none", return_value=pd.DataFrame()), \
          patch(_H + "db.load_recommendations_or_none", return_value=pd.DataFrame()), \
+         patch(_H + "db.load_budget_allocations_or_none", side_effect=lambda day: {}), \
          patch("stock_analyzer.data.fetch_market_indices", side_effect=RuntimeError("no net")), \
          patch("stock_analyzer.macro_calendar.build_macro_calendar",
                side_effect=RuntimeError("no net")):

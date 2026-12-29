@@ -87,7 +87,16 @@ def _run_watchlist_entries(
     exit_signals_side_effect=None, trades_df=_UNSET, trades_side_effect=None,
     entry_context=None, ctx_log=None, load_gate_holds=_UNSET,
     load_bundle_fn=None, save_side_effect=None,
+    today=None, trading_day=True, grow_lane=None, prior_allocs=_UNSET,
+    update_side_effect=None, recs_log=None, allocs_log=None,
 ):
+    """`today` (default TODAY); `trading_day` True patches `is_trading_day` (every day trades),
+    None leaves the real NYSE calendar (weekend / holiday matrix); `grow_lane` is passed through;
+    `prior_allocs` is the D-B allocations read: a dict (any day), a callable day -> dict | None,
+    or None (the read failed); default {} (readable, nothing sized). `prior_df` may be a callable
+    (start_date, end_date) -> frame. `recs_log` / `allocs_log` collect the dates each loader was
+    called with. The column-scoped email_call UPDATE is a mock (`result["_update_mock"]`)."""
+    today = TODAY if today is None else today
     cards = cards if cards is not None else {t: _wl_card(t) for t in watchlist}
     ctx = ctx if ctx is not None else {
         "ok": True, "errors": [], "port_df": _priced_frame(), "spy_6mo": None,
@@ -104,6 +113,20 @@ def _run_watchlist_entries(
     # trades_side_effect) for the check-FAILED case, which suppresses all
     # emailed entries (sold-today exclusion, 2026-10-11 audit follow-up).
     trades_df = pd.DataFrame() if trades_df is _UNSET else trades_df
+    _alloc_src = {} if prior_allocs is _UNSET else prior_allocs
+
+    def _fake_recs(start_date=None, end_date=None):
+        if recs_log is not None:
+            recs_log.append((start_date, end_date))
+        return prior_df(start_date, end_date) if callable(prior_df) else prior_df
+
+    def _fake_allocs(day):
+        if allocs_log is not None:
+            allocs_log.append(day)
+        return _alloc_src(day) if callable(_alloc_src) else _alloc_src
+
+    update_mock = MagicMock(side_effect=update_side_effect,
+                            return_value={"updated": 0, "error": None})
 
     def _fake_build_rec(ticker, data, portfolio_ctx=None, entry_ctx=None, group_read=None):   # C3: accepts group_read
         # entry_ctx is the chunk-5 kwarg; recorded so tests can assert on it.
@@ -139,7 +162,8 @@ def _run_watchlist_entries(
                return_value=exit_signals_df, side_effect=exit_signals_side_effect), \
          patch("stock_analyzer.headless_alert_engine.db.save_recommendations",
                side_effect=save_side_effect or (lambda rows: {"attempted": len(rows), "saved": len(rows), "error": None})) as save_mock, \
-         patch("stock_analyzer.headless_alert_engine.is_trading_day", return_value=True), \
+         patch("stock_analyzer.headless_alert_engine.is_trading_day",
+               **({"return_value": True} if trading_day is True else {"wraps": hae.is_trading_day})), \
          patch("stock_analyzer.headless_alert_engine._live_entry_context",
                side_effect=_fake_live_ctx), \
          patch("stock_analyzer.headless_alert_engine.db.load_gate_holds_on_day_or_none",
@@ -147,12 +171,18 @@ def _run_watchlist_entries(
          patch("stock_analyzer.headless_alert_engine.db.load_trades_or_none",
                return_value=trades_df, side_effect=trades_side_effect), \
          patch("stock_analyzer.headless_alert_engine.db.load_recommendations_or_none",
-               return_value=prior_df):
+               side_effect=_fake_recs), \
+         patch("stock_analyzer.headless_alert_engine.db.load_budget_allocations_or_none",
+               side_effect=_fake_allocs), \
+         patch("stock_analyzer.headless_alert_engine.db.update_enter_now_email_call",
+               update_mock):
         result = hae.compute_watchlist_entries(
-            TODAY, scanner_go_tickers=scanner_go_tickers,
+            today, scanner_go_tickers=scanner_go_tickers,
             **({"entry_context": entry_context} if entry_context is not None else {}),
+            **({"grow_lane": grow_lane} if grow_lane is not None else {}),
         )
         result["_save_mock"] = save_mock
+        result["_update_mock"] = update_mock
         assert _NETWORK_CALLS == [], "compute_watchlist_entries made a live read"
         return result
 

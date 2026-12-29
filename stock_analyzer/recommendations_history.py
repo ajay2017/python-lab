@@ -85,7 +85,8 @@ def _spy_return_pct(spy_close_by_date: dict | None, start_d: date | None,
 def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
                          sector_by_ticker: dict,
                          bundles_by_ticker: dict | None = None,
-                         now_et: datetime | None = None) -> list[dict]:
+                         now_et: datetime | None = None,
+                         lane_calls: dict | None = None) -> list[dict]:
     """
     Build `recommendations`-table rows for every ENTER_NOW card surfaced by
     📋 Watchlist this session, so that verdict gets graded through this same
@@ -139,6 +140,12 @@ def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
     Blank-provenance fields (`conviction`, `verdict`, `thesis`) match the
     `buy_candidate` capture convention in app.py — the Watchlist card's prose
     lives in `summary`/`detail`, deliberately not truncated into these columns.
+
+    `lane_calls` ({TICKER upper: tag}, Watchlist lane call 2026-12-28; the cron's capture passes it):
+    each row carries `lane_call` and `email_call` (the cron writes the same value to both,
+    `watchlist_lane_call.email_call_for`). A ticker missing from the dict is `grow_unread`, never NULL
+    (a post-ship writer never writes NULL). None (the default, every other caller) adds no key, so
+    their batches stay byte-identical (`db.save_recommendations` then sends neither column).
 
     Never raises on its data; empty input or no ENTER_NOW cards returns [].
     """
@@ -215,6 +222,11 @@ def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
             # (DoD #8).
             "asset_type":       _b.get("asset_type"),
         })
+        if lane_calls is not None:
+            from stock_analyzer import watchlist_lane_call as _wlc   # lazy: it imports watchlist_lane
+            _tag = _wlc.email_call_for(lane_calls.get(tk_upper))
+            rows[-1]["lane_call"] = _tag
+            rows[-1]["email_call"] = _wlc.email_call_for(_tag)
     return rows
 
 

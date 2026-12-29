@@ -179,8 +179,9 @@ def _roll_up(rows: list[dict]) -> list[dict]:
 def _call_windows(recs_df, n: int) -> dict[str, list[tuple[date, date]]]:
     """{TICKER: [(call date, decision-window end)]} for EVERY entry-type call in
     `recs_df`, earlier months' calls included (the caller loads back to
-    `recs_load_start(period_start)`), an already-held Enter Now excluded exactly
-    as the judged rule does. Used only to tell a BUY a call already credited from
+    `recs_load_start(period_start)`), an Enter Now that is not an entry call excluded
+    exactly as the judged rule does (`entry_call_action.not_entry_call_reason`; a no-decision
+    row, which the judged rule shows as unknown, still counts here). Used only to tell a BUY a call already credited from
     one that no call's window covers."""
     out: dict[str, list[tuple[date, date]]] = defaultdict(list)
     for row in recs_df.to_dict("records"):
@@ -191,8 +192,12 @@ def _call_windows(recs_df, n: int) -> dict[str, list[tuple[date, date]]]:
         rd = _as_date(row.get("rec_date"))
         if not tk or rd is None:
             continue
-        if rec_type == "enter_now" and eca._truthy_flag(row.get("already_held")):
-            continue
+        if rec_type == "enter_now":
+            # claim site ("bought outside any call"): a row captured with no decision still counts
+            # as a call here, so it never claims what the capture could not decide
+            why = eca.not_entry_call_reason(row)
+            if why is not None and why != eca.REASON_GROW_UNREAD_OR_UNCHECKED:
+                continue
         out[tk].append((rd, eca.window_end(rd, n)))
     return dict(out)
 

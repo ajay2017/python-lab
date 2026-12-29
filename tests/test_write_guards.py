@@ -160,7 +160,8 @@ def _rec(d, t="AAPL"):
 
 def test_save_recommendations_all_weekend_is_clean_nothing_to_record(fake):
     res = db.save_recommendations([_rec(SAT), _rec(LABOR_DAY, "MU")])
-    assert res == {"attempted": 0, "saved": 0, "error": None, "skipped_non_trading": 2}
+    assert res == {"attempted": 0, "saved": 0, "error": None, "skipped_non_trading": 2,
+                   "stripped": []}
     assert fake.log == []
 
 

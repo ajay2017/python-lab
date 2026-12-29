@@ -17,6 +17,11 @@ payload:
     tomorrow's "newly Ready" list may repeat today's names.
   - `checks_held["stretch_unread"]` (B3): not-held names whose binding hold was a price
     stretch that couldn't be measured.
+  - `lane_call_stripped` / `email_call_update_error` / `prior_allocs_unread` / `lane_call_untagged`
+    (WatchlistLaneCall): the capture's tag columns were stripped, the cron's email_call UPDATE
+    failed, yesterday's allocations couldn't be read (the D-B diff then read every prior name as
+    seen), or today's tagging itself failed (every captured row reads grow_unread, so tomorrow may
+    re-announce them). None of these marks `entries_unchecked` or changes the run record's state.
 `velocity_failure` -- premarket lane's acceleration check over WATCH names.
 """
 from __future__ import annotations
@@ -55,6 +60,25 @@ def lane_failures(wle_payload, crashed: bool) -> list[str]:
         if isinstance(err, str) and err:
             out.append(f"enter_now_capture_failed -- {err[:_CAPTURE_ERR_MAX]}; "
                        "tomorrow's newly Ready list may repeat today's names")
+        # WatchlistLaneCall (2026-12-28): the Enter Now capture's tag columns. A stripped column leaves
+        # every post-ship row NULL (graded as a call, read as seen) and the first writer wins, so
+        # nothing can repair it later: it reddens the lane. These lines never touch `entries_unchecked`
+        # or the run record's state.
+        if wle_payload.get("lane_call_stripped") is True:
+            out.append("enter_now_lane_call_stripped -- enter_now lane_call column stripped; "
+                       "apply the recommendations lane_call/email_call DDL")
+        uerr = wle_payload.get("email_call_update_error")
+        if isinstance(uerr, str) and uerr:
+            out.append(f"enter_now_email_call_update_failed -- enter_now email_call update failed: "
+                       f"{uerr[:_CAPTURE_ERR_MAX]}")
+        if wle_payload.get("prior_allocs_unread") is True:
+            out.append("watchlist_prior_allocs_unread -- prior-day Watchlist allocations unreadable; "
+                       "every Watchlist name captured yesterday read as seen, so a name 🏠 Grow Today "
+                       "held yesterday is not re-announced today")
+        if wle_payload.get("lane_call_untagged") is True:
+            out.append("watchlist_lane_call_untagged -- today's capture couldn't build the lane calls; "
+                       "every Watchlist name captured today reads as not called, so tomorrow may "
+                       "re-announce them")
         # B3 / entry timing C1 (OQ1, owner approved): a price stretch that couldn't be measured
         # BOUND on a not-held name (`checks_held["stretch_unread"]`, counted only when it is the
         # binding hold). On a real Buy verdict it can't come from short history, so it is a code

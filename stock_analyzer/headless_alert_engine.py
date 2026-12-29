@@ -64,6 +64,8 @@ from stock_analyzer import news_feed
 from stock_analyzer import macro_read
 from stock_analyzer import market_trend
 from stock_analyzer import market_trend_fetch
+from stock_analyzer import watchlist_lane   # WatchlistLaneCall: the Grow Today gate the capture tags from
+from stock_analyzer import watchlist_lane_call as _wlc   # the lane-call vocabulary + the D-B reader
 from stock_analyzer import trend_hold
 from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the correlated-group cap on the cron
 from stock_analyzer import group_cap_surfaces
@@ -1948,9 +1950,11 @@ def compute_watchlist_entries(
              set; it is no longer held, so D-C alone can't catch it. Still
              captured. Because it IS captured, tomorrow's D-B diff sees it as
              persisting, so that episode is not announced the next day either.
-      D-B  — of the email-eligible set, only tickers NEWLY qualifying versus
-             the prior trading day's recorded `enter_now` set are emailed. A
-             ticker persisting from yesterday is silent (but was still
+      D-B  — of the email-eligible set, only tickers newly CALLED versus the
+             prior trading day's capture are emailed: a name the email left
+             out that day (Grow Today held it, or a check couldn't run) is not
+             counted as seen, and a name the email sized is always counted.
+             A ticker persisting from yesterday is silent (but was still
              captured above, so tomorrow's diff has today's baseline
              regardless of what's emailed today).
 
@@ -1978,7 +1982,8 @@ def compute_watchlist_entries(
     missing).
 
     `still_ready` (1c, one morning email): the names that cleared today's email-eligible
-    set AND were also Ready yesterday (`entries` is the other half: newly Ready). Sorted
+    set AND were also CALLED yesterday (`entries` is the other half: newly called, i.e. newly
+    Ready or Ready yesterday but left out of the email; see D-B above). Sorted
     by score descending (a missing score last), then ticker. `[]` = checked, none; `None`
     = could not be known (watchlist / holdings unreadable, or the prior-day lookup, the
     protective-call lookup or the trade log failed -- the same checks that force `entries`
@@ -2407,12 +2412,70 @@ def compute_watchlist_entries(
         ]
     )
 
+    # D-B READ (moved above the capture, 2026-12-28 GrowHeldNotNewNextDay): the capture tags each row
+    # `unchecked` when the prior-day read failed, so the read comes first. The two are independent: the
+    # capture writes `today`, this reads `prior_date` (the same NYSE-aware prior trading day for both
+    # reads, never calendar D-1), and the capture still runs when the read fails.
+    #
+    # D-B: transition-only — diff the EMAIL-ELIGIBLE set (not the raw capture set) against the prior
+    # trading day's recorded enter_now set, counting a name only when the email CALLED it that day
+    # (`watchlist_lane_call.prior_called`): a name the email left out (Grow Today held it, or a check
+    # couldn't run) is not "seen", and a name the email SIZED (a `scan:watchlist` allocation) always is.
+    # A failed prior-day recs lookup means the transition can't be verified this run: suppress rather
+    # than risk re-announcing an already-seen name (CLAUDE.md operating posture — recommend nothing
+    # rather than recommend wrongly). `None` (not `set()`) distinguishes "couldn't check" from "checked,
+    # nothing recorded yesterday". A failed ALLOCATIONS read does not suppress: it degrades to the old
+    # rule (every prior enter_now name is seen) and is reported (`prior_allocs_unread`, a lane failure).
+    prior_tickers: "set | None" = set()
+    prior_not_called: "list | None" = []
+    prior_unknown: list = []
+    prior_allocs_unread = False
+    try:
+        prior_date = _prior_trading_day(today)
+        prior_df = db.load_recommendations_or_none(start_date=prior_date, end_date=prior_date)
+        if prior_df is None:
+            prior_tickers = None
+            prior_not_called = None
+            errors.append("prior-day enter_now lookup unavailable — cannot verify transitions "
+                          "this run, suppressing all entries")
+        else:
+            try:
+                prior_allocs = db.load_budget_allocations_or_none(prior_date)
+            except Exception:
+                prior_allocs = None
+            _called = _wlc.prior_called(prior_df, prior_allocs)
+            if _called is None:
+                # an unusable frame (non-empty, no rec_type / ticker): the read failed, same as a None
+                prior_tickers = None
+                prior_not_called = None
+                errors.append("prior-day enter_now rows unreadable — cannot verify transitions "
+                              "this run, suppressing all entries")
+            else:
+                prior_tickers = _called["tickers"]
+                prior_not_called = _called["not_called"]
+                prior_unknown = _called["unknown"]
+                prior_allocs_unread = bool(_called["degraded"])
+    except Exception as e:
+        prior_tickers = None
+        prior_not_called = None
+        errors.append(f"prior enter_now lookup failed: {e}")
+
     # enter_now recommendation-log capture — the FULL RAW qualifying set
     # (every ENTER_NOW ticker, held or not — see the capture-vs-announce note
     # above), so grading coverage doesn't depend on a Watchlist visit on
     # cron-only days, and tomorrow's transition diff always has today's
     # baseline regardless of what's emailed today.
+    #
+    # Each row also records what the lane CALLED (`lane_call` / `email_call`, the same value: the cron
+    # writes both): `watchlist_lane_call.capture_lane_call` over the engine's own eligibility reads and
+    # the SAME `email_gate` on the SAME Grow dict the cron's C5a filter uses, so the tag and the email
+    # can't disagree. Scope is unchanged (same rows, same count). A row the 📋 Watchlist page wrote
+    # first keeps its other columns (first writer wins) and gets the cron's email_call from a
+    # column-scoped, upgrade-only UPDATE after the save (it also runs at the EDT 10:45 slot).
     _capture_error: "str | None" = None
+    _lane_call_stripped = False
+    _lane_call_untagged = False
+    _email_call_update_error: "str | None" = None
     try:
         # bundle_map is load-bearing here, not a nicety: save_recommendations
         # upserts ON CONFLICT DO NOTHING with no UPDATE path anywhere, so the
@@ -2420,40 +2483,40 @@ def compute_watchlist_entries(
         # This lane fires unattended ~09:45 ET daily while the app path needs a
         # 📋 Watchlist visit — so on most days this is the writer that lands,
         # and omitting the pillars here would leave the app-side fix a no-op.
-        _rows = build_enter_now_rows(qualifying, held_set, today, sector_map, bundle_map)
+        try:
+            _grow_for_tag = grow_lane.get("grow") if isinstance(grow_lane, dict) else None
+            _gate_for_tag = watchlist_lane.email_gate(_grow_for_tag)
+            _lane_calls = {}
+            for _c in qualifying:
+                _ltk = str(_c.get("ticker", "")).strip().upper()
+                _lane_calls[_ltk] = _wlc.capture_lane_call(
+                    _ltk, held=held_set, scanner_go=scanner_go,
+                    protective_ok=not protective_check_failed, protective=protective_tickers,
+                    sold_ok=sold_today is not None, sold=sold_today or set(),
+                    prior_ok=prior_tickers is not None, gate=_gate_for_tag, grow=_grow_for_tag)
+        except Exception:
+            _lane_calls = {}        # every row reads grow_unread: a post-ship row is never NULL
+            _lane_call_untagged = True     # ...but say so: tomorrow's diff reads them as not called
+        _rows = build_enter_now_rows(qualifying, held_set, today, sector_map, bundle_map,
+                                     lane_calls=_lane_calls)
         if _rows:
             _save_result = db.save_recommendations(_rows)
             if _save_result.get("error"):
                 errors.append(f"enter_now rec-log save error: {_save_result['error']}")
                 _capture_error = str(_save_result["error"])
+            _stripped_list = _save_result.get("stripped")
+            _lane_call_stripped = isinstance(_stripped_list, (list, tuple, set)) and any(
+                c in ("lane_call", "email_call") for c in _stripped_list)
+            try:
+                _upd = db.update_enter_now_email_call(
+                    today, {k: _wlc.email_call_for(v) for k, v in _lane_calls.items()})
+                if isinstance(_upd, dict) and _upd.get("error"):
+                    _email_call_update_error = str(_upd["error"])
+            except Exception as e:
+                _email_call_update_error = str(e) or type(e).__name__
     except Exception as e:
         errors.append(f"enter_now rec-log capture failed: {e}")
         _capture_error = str(e) or type(e).__name__
-
-    # D-B: transition-only — diff the EMAIL-ELIGIBLE set (not the raw capture
-    # set) against the prior trading day's recorded enter_now set. A failed
-    # prior-day lookup means the transition can't be verified this run:
-    # suppress rather than risk re-announcing an already-seen name (CLAUDE.md
-    # operating posture — recommend nothing rather than recommend wrongly).
-    # `None` (not `set()`) distinguishes "couldn't check" from "checked,
-    # nothing recorded yesterday".
-    prior_tickers: "set | None" = set()
-    try:
-        prior_date = _prior_trading_day(today)
-        prior_df = db.load_recommendations_or_none(start_date=prior_date, end_date=prior_date)
-        if prior_df is None:
-            prior_tickers = None
-            errors.append("prior-day enter_now lookup unavailable — cannot verify transitions "
-                          "this run, suppressing all entries")
-        elif not prior_df.empty and "rec_type" in prior_df.columns:
-            prior_tickers = {
-                str(t).strip().upper()
-                for t in prior_df[prior_df["rec_type"] == "enter_now"]["ticker"].tolist()
-                if str(t).strip()
-            }
-    except Exception as e:
-        prior_tickers = None
-        errors.append(f"prior enter_now lookup failed: {e}")
 
     new_entries = (
         [] if prior_tickers is None else
@@ -2739,6 +2802,17 @@ def compute_watchlist_entries(
         "reason": None, "gate_degraded": gate_degraded,
         "entries_unchecked": _entries_unchecked, "n_ready_new": _n_ready_new,
         "enter_now_capture_error": _capture_error,
+        # WatchlistLaneCall, additive: the capture's lane_call / email_call columns were stripped (the DDL
+        # is missing or PostgREST's schema cache is stale); the cron's email_call UPDATE failed; the names
+        # that are new today because yesterday's email did not call them ([] none, None unknown) and any
+        # unknown call values read as seen; the prior-day allocations read failed (every prior enter_now
+        # name was read as seen); today's tagging itself failed (`lane_call_untagged`: every captured row reads
+        # grow_unread). The flags feed `watchlist_lane_checks.lane_failures` / the log only.
+        "lane_call_stripped": _lane_call_stripped,
+        "lane_call_untagged": _lane_call_untagged,
+        "email_call_update_error": _email_call_update_error,
+        "prior_not_called": prior_not_called, "prior_unknown_calls": prior_unknown,
+        "prior_allocs_unread": prior_allocs_unread,
         "still_ready": _still_ready,
         # BuyWindowSplit Part 2 C2, additive (see above): the names the S&P 500 trend hold alone
         # holds, the Ready names only Grow Today's Go dedup kept out of `entries`, and the

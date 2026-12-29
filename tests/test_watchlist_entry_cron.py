@@ -140,6 +140,7 @@ def _wle(*, watchlist=(SEMIS,), held=(), entry_context=_UNSET, bundle=None,
         P("db.load_trades_or_none", return_value=pd.DataFrame())
         P("db.load_recommendations_or_none",
           return_value=prior_df if prior_df is not None else pd.DataFrame())
+        P("db.load_budget_allocations_or_none", side_effect=lambda day: {})   # D-B reads the prior day's allocations
         save_mock = P("db.save_recommendations", return_value={"error": None})
         P("is_trading_day", return_value=True)
         st.enter_context(patch("stock_analyzer.watchlist_card.build_watchlist_recommendation", side_effect=_build))

@@ -8,7 +8,12 @@ Plan: docs/plans/acted-rule-and-report-periods.md (owner decisions U1-U15).
 
 THE RULE, in the order `classify_call` applies it:
   1. Only entry-call types are judged; `buy_candidate` / `overflow_pick` and an
-     `enter_now` whose `already_held` is truthy are EXCLUDED (not an entry call).
+     `enter_now` that `not_entry_call_reason` rules out are EXCLUDED (not an entry call):
+     `already_held` truthy, or the lane's own call that day was not a buy (`lane_call` /
+     `email_call`: held, protective, sold today, a page "not a buy"), or Grow Today held the
+     name (a firm veto or a day hold). An `enter_now` captured while Grow Today's read or a
+     check couldn't run (an abstention, unread, unchecked) is UNKNOWN: shown, never graded.
+     NULL tags (every row before 2026-12-28) are calls, as before.
   2. A call with no readable date, or dated after the cut-off, or judged against
      a journal that could not be read, is UNKNOWN. Never "not acted".
   3. A qualifying BUY (same ticker, action BUY, ET date in
@@ -68,6 +73,7 @@ from typing import Iterable, Mapping
 import pandas as pd
 
 from stock_analyzer import constants
+from stock_analyzer import watchlist_lane_call as _wlc
 from stock_analyzer.predictive_analytics import advance_trading_days
 from stock_analyzer.recommendations_history import _dedup_acted_credit, _f
 from stock_analyzer.trade_time import normalize_traded_at
@@ -105,6 +111,10 @@ REASON_CALL_AFTER_CUTOFF = "call_after_cutoff"
 REASON_TRADE_DATE_UNREADABLE = "trade_date_unreadable"
 REASON_NOT_ENTRY_CALL_TYPE = "not_entry_call_type"
 REASON_ALREADY_HELD = "already_held"
+# The lane's own call that day (`lane_call` / `email_call`, watchlist_lane_call.py), 2026-12-28:
+REASON_NOT_ENTRY_CALL_LANE = "not_entry_call_lane"          # held / protective / sold today / page "not a buy"
+REASON_GROW_HELD = "grow_held"                              # Grow Today held it: a firm veto or a day hold
+REASON_GROW_UNREAD_OR_UNCHECKED = "grow_unread_or_unchecked"  # abstained / unread / unchecked / unknown tag
 
 _REQUIRED_TRADE_COLS = ("ticker", "action", "traded_at")
 
@@ -140,8 +150,8 @@ def _call_date(v) -> date | None:
 
 def _truthy_flag(v) -> bool:
     """True only for a real affirmative (True / 1 / "true"); None / NaN / absent
-    is NOT affirmative. Mirrors `self_track_record._truthy_flag`, so a legacy
-    `enter_now` with a NULL `already_held` is judged as not held."""
+    is NOT affirmative, so a legacy `enter_now` with a NULL `already_held` is
+    judged as not held."""
     if v is None:
         return False
     if isinstance(v, str):
@@ -150,6 +160,42 @@ def _truthy_flag(v) -> bool:
         return bool(v) and v == v
     except (TypeError, ValueError):
         return False
+
+
+def entry_call_grade(row: Mapping) -> str:
+    """How an `enter_now` row grades: "call", "not_call", "held" or "coverage" (`watchlist_lane_call`
+    GRADE_*). The ONE rule behind `not_entry_call_reason`:
+      `already_held` truthy                       -> not_call
+      tag = `email_call` (the cron's call) else `lane_call`, normalized (strip, lower):
+      no tag (NULL / NaN / blank, a legacy row)   -> call
+      not_call / held / call tag                  -> that class
+      any other non-empty tag (unknown)           -> coverage (never graded, never a call)."""
+    if _truthy_flag(row.get("already_held")):
+        return _wlc.GRADE_NOT_CALL
+    tag = _wlc.normalize_tag(row.get("email_call")) or _wlc.normalize_tag(row.get("lane_call"))
+    if tag is None:
+        return _wlc.GRADE_CALL
+    return _wlc.grade_class(tag) or _wlc.GRADE_COVERAGE
+
+
+_GRADE_REASON = {
+    _wlc.GRADE_NOT_CALL: REASON_NOT_ENTRY_CALL_LANE,
+    _wlc.GRADE_HELD: REASON_GROW_HELD,
+    _wlc.GRADE_COVERAGE: REASON_GROW_UNREAD_OR_UNCHECKED,
+}
+
+
+def not_entry_call_reason(row: Mapping) -> "str | None":
+    """Why an `enter_now` row is NOT an entry call, or None when it is (or may be) one. The one rule every
+    reader routes through (`classify_call`, `apply_to_matched`, `self_track_record.classify_buys`, and the
+    claim sites `gate_held_buys.buy_call_tickers` / `monthly_entry_calls._call_windows`):
+    `REASON_ALREADY_HELD` for a held name (shown as "Already in portfolio"); `REASON_NOT_ENTRY_CALL_LANE`
+    when the lane's own call was not a buy; `REASON_GROW_HELD` when Grow Today held the name (a buy of it
+    is "Bought while held"); `REASON_GROW_UNREAD_OR_UNCHECKED` when no decision was made (shown, never
+    graded). A readable row with no tag is a call, as before the tags existed."""
+    if _truthy_flag(row.get("already_held")):
+        return REASON_ALREADY_HELD
+    return _GRADE_REASON.get(entry_call_grade(row))
 
 
 def _norm_text(v) -> str:
@@ -352,8 +398,12 @@ def _classify(call: Mapping, state: str, by_ticker: dict[str, list[dict]],
 
     if rec_type not in ENTRY_CALL_REC_TYPES:
         return _done(STATUS_EXCLUDED, REASON_NOT_ENTRY_CALL_TYPE)
-    if rec_type == "enter_now" and _truthy_flag(call.get("already_held")):
-        return _done(STATUS_EXCLUDED, REASON_ALREADY_HELD)
+    if rec_type == "enter_now":
+        why = not_entry_call_reason(call)
+        if why == REASON_GROW_UNREAD_OR_UNCHECKED:
+            return _done(STATUS_UNKNOWN, why)          # no decision at capture: shown, never graded
+        if why is not None:
+            return _done(STATUS_EXCLUDED, why)
     if rd is None:
         return _done(STATUS_UNKNOWN, REASON_NO_CALL_DATE)
     if rd > cutoff:
@@ -485,8 +535,8 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
     NEW list of NEW dicts, same length and order; the input is not mutated.
 
     Entry-call rows that are not excluded are classified from their own
-    ticker / rec_date / rec_type (`already_held` is read from `recs_df` by id;
-    a missing column or id reads as NULL = judged). They get `acted_on`
+    ticker / rec_date / rec_type (`already_held`, `lane_call` and `email_call` are read
+    from `recs_df` by id; a missing column or id reads as NULL = judged as a call). They get `acted_on`
     (status == acted), `acted_trade` (the matched trade or None),
     `entry_call_status`, `entry_call_reason`, `entry_call_window_end`,
     `acted_rule_version` and `credit_deduped`.
@@ -497,7 +547,8 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
     `acted_on` / `acted_trade` and gets `credit_deduped = True`. One BUY may
     still credit several calls with different dates (their windows overlap).
 
-    Every other row (buy_candidate, overflow_pick, already-held enter_now) is
+    Every other row (buy_candidate, overflow_pick, an enter_now that is not an entry call:
+    already held, the lane's non-buy call, or a Grow Today hold) is
     copied unchanged except `entry_call_status = "excluded"` and its reason;
     filtering those out is the caller's job.
 
@@ -519,10 +570,13 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
     if trades_df is None or recs_df is None:
         return None
 
-    held_by_id: dict = {}
+    # `already_held` and the lane's own call (`lane_call` / `email_call`) are read from `recs_df` by id.
+    flags_by_id: dict = {}
     try:
-        if "already_held" in recs_df.columns and "id" in recs_df.columns:
-            for rid, h in zip(recs_df["id"], recs_df["already_held"]):
+        if "id" in recs_df.columns:
+            cols = {c: list(recs_df[c]) for c in ("already_held", "lane_call", "email_call")
+                    if c in recs_df.columns}
+            for i, rid in enumerate(recs_df["id"]):
                 # pd.isna, not `rid == rid`: a pd.NA (Int64) id makes the
                 # comparison raise; a missing id reads "not found" instead
                 try:
@@ -530,7 +584,7 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
                         continue
                 except (TypeError, ValueError):
                     continue
-                held_by_id[rid] = h
+                flags_by_id[rid] = {c: v[i] for c, v in cols.items()}
     except AttributeError:
         pass
 
@@ -545,12 +599,13 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
         rec_type = str(row.get("rec_type", "") or "").strip()
         row_id = row.get("id")
         try:
-            held = None if pd.isna(row_id) else held_by_id.get(row_id)
+            flags = flags_by_id[row_id] if (not pd.isna(row_id) and row_id in flags_by_id) else {}
         except (TypeError, ValueError):
-            held = None
+            flags = {}
         call = {"id": row_id, "ticker": row.get("ticker"),
                 "rec_date": row.get("rec_date"), "rec_type": rec_type,
-                "already_held": held, "surfaced_at": row.get("surfaced_at")}
+                "already_held": flags.get("already_held"), "lane_call": flags.get("lane_call"),
+                "email_call": flags.get("email_call"), "surfaced_at": row.get("surfaced_at")}
         res = _classify(call, state, by_ticker, cutoff, n, withdrawals)
         if res["status"] == STATUS_EXCLUDED:
             new["entry_call_status"] = STATUS_EXCLUDED

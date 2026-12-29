@@ -7,7 +7,7 @@ whether a matching app recommendation exists on file within a short lookback
 window before the trade date (precedence: app_aligned > gate_held > the rest):
 
   app_aligned        — a matching new_pick / overflow_pick / add_winner /
-                        enter_now (not already held) rec, a diversify_add
+                        enter_now (a call: see below), a diversify_add
                         rec_event, or a historical buy_candidate whose stored
                         composite_score >= COMPOSITE_BUY, exists within
                         SELF_TRACK_MATCH_LOOKBACK_DAYS before (inclusive) the
@@ -25,6 +25,10 @@ window before the trade date (precedence: app_aligned > gate_held > the rest):
                         held") and leaves self_graded. Only when the ledger was
                         read (`suppressions` not None); otherwise the buy keeps
                         the bucket below. TrendHeldBuyUnattributed (D1 = B).
+                        A second basis (2026-12-28, EnterNowCapturesGrowVetoed): the
+                        Enter Now capture says 🏠 Grow Today HELD the name (a firm
+                        veto or a day hold) -- `hold_basis` "capture", no ledger row
+                        needed; the ledger case is `hold_basis` "ledger".
   self_in_scope      — no matching rec, ticker IS in the scanned universe or
                         the watchlist, trade date is on/after
                         SELF_TRACK_RELIABLE_LOG_START (cron-side rec logging
@@ -43,6 +47,19 @@ window before the trade date (precedence: app_aligned > gate_held > the rest):
                         missing rec here is AMBIGUOUS, not evidence of a
                         genuinely self-initiated call. Disclosed, never
                         graded either way.
+
+ENTER NOW CAPTURES (2026-12-28; rows from that date carry `lane_call` / `email_call`,
+watchlist_lane_call.py; earlier rows have NULL tags and grade as a call, as before).
+An enter_now row grades by `entry_call_action.entry_call_grade`: call / not_call / held
+(Grow Today held it at capture) / coverage (Grow abstained, was unread, or a check
+couldn't run). For enter_now the LATEST capture dated in [buy day - lookback, buy day]
+decides (an earlier veto never overrides a later call, an earlier call never overrides
+a later veto); every OTHER call type still wins if any is in the window. Precedence:
+another call type in the window, or a `call` capture -> app_aligned; else a ledger hold
+-> gate_held (ledger); else a `held` capture -> gate_held (capture); else a `coverage`
+capture -> coverage_limited (`coverage_basis` "capture": shown, never graded); else the
+self bucket. Known limits: a buy made at 09:35 on D from D-1's email is graded by D's
+09:45 capture; a D-2 new_pick still wins over a D grow_vetoed capture.
 
 `trigger_type` (MANUAL / RECOMMENDATION on the trades table) has ZERO
 influence on the BUY bucket (the one SELL-side exception is STOP_HIT, below) — that field records what the USER said at trade
@@ -71,7 +88,9 @@ missed-rec-framing inversion.
 from datetime import date, timedelta
 from numbers import Real as _Real
 
+from stock_analyzer import entry_call_action as _eca   # the one "is this enter_now an entry call?" rule
 from stock_analyzer import gate_held_buys as _ghb   # TrendHeldBuys: "a gate held this name back" tag
+from stock_analyzer import watchlist_lane_call as _wlc   # the lane's capture-tag vocabulary + grade classes
 from stock_analyzer.recommendations_history import _to_date
 from stock_analyzer.trade_day import et_day as _et_day   # UtcDateTradedAtReaders: trade dates in ET, like the F-233 acted-on match
 
@@ -84,19 +103,6 @@ def _f(v, default=0.0):
         return default if x != x else x
     except (TypeError, ValueError):
         return default
-
-
-def _truthy_flag(v) -> bool:
-    """True only for a real affirmative (True / 1 / "true"); None/NaN/absent
-    is NOT affirmative."""
-    if v is None:
-        return False
-    if isinstance(v, str):
-        return v.strip().lower() in ("true", "t", "1", "yes")
-    try:
-        return bool(v) and v == v
-    except (TypeError, ValueError):
-        return False
 
 
 def _rec_event_index(rec_events_df, types) -> dict:
@@ -126,6 +132,14 @@ _BUY_REC_TYPES = ("new_pick", "overflow_pick", "buy_candidate",
 _BUY_EVENT_TYPES = ("diversify_add",)
 _SELL_SIGNAL_TYPES = ("EXIT", "TRIM", "RISK_OFF")
 _SELL_EVENT_TYPES = ("rebal_trim", "beta_trim", "conc_trim")
+
+# How a `gate_held` buy was held (record field `hold_basis`) and how a `coverage_limited` buy came to be
+# (`coverage_basis`). `held_by` keeps meaning the LEDGER result (None / [] / gate ids); a capture hold
+# leaves it as the ledger gave it.
+HOLD_BASIS_LEDGER = "ledger"
+HOLD_BASIS_CAPTURE = "capture"
+COVERAGE_BASIS_LOG_START = "log_start"
+COVERAGE_BASIS_CAPTURE = "capture"
 
 
 def _first_match(index: dict, lo: date, hi: date):
@@ -191,6 +205,38 @@ _COVERAGE_LABELS = (
 _GATE_HOLDS_NOT_PASSED = object()
 
 
+def _first_tagged_enter_now_date(recs_df):
+    """Earliest `rec_date` of an enter_now row whose `email_call` or `lane_call` is a real tag
+    (`normalize_tag` non-blank), or None. A frame missing the columns, or a non-frame, is "no tagged row"."""
+    best = None
+    try:
+        for _, r in recs_df.iterrows():
+            if str(r.get("rec_type", "") or "").strip() != "enter_now":
+                continue
+            if _wlc.normalize_tag(r.get("email_call")) is None and _wlc.normalize_tag(r.get("lane_call")) is None:
+                continue
+            d = _to_date(r.get("rec_date"))
+            if d is not None and (best is None or d < best):
+                best = d
+    except Exception:
+        return best
+    return best
+
+
+def _capture_rule_sentence(recs_df) -> str:
+    """The caption sentence saying the Watchlist ready-to-enter rows are graded by the lane's own capture
+    call, dated from the first tagged row (same date format as the per-type coverage); never a placeholder."""
+    tail = "a name 🏠 Grow Today held that morning is not a call."
+    if recs_df is None:
+        return ("Watchlist ready-to-enter rows are graded by the lane's own capture call (its start "
+                f"date couldn't be read): {tail}")
+    d = _first_tagged_enter_now_date(recs_df)
+    if d is None:
+        return ("Watchlist ready-to-enter rows are graded by the lane's own capture call from its "
+                f"first tagged capture (none yet): {tail}")
+    return f"Watchlist ready-to-enter rows from {d} on are graded by the lane's own capture call: {tail}"
+
+
 def matched_call_coverage_caption(recs_df, exit_signals_df, rec_events_df=None,
                                   suppressions=_GATE_HOLDS_NOT_PASSED) -> str:
     """One caption: which app calls the matcher knows and since when. A call
@@ -214,7 +260,8 @@ def matched_call_coverage_caption(recs_df, exit_signals_df, rec_events_df=None,
             parts.append("gate holds couldn't be read")
         else:
             parts.append(f"gate holds {_ghb.coverage_start(suppressions) or 'no rows yet'}")
-    return "Matched app calls (and since when): " + " · ".join(parts) + "."
+    return ("Matched app calls (and since when): " + " · ".join(parts) + ". "
+            + _capture_rule_sentence(recs_df))
 
 
 # ── Classification ──────────────────────────────────────────────────────────
@@ -238,9 +285,12 @@ def classify_buys(
     the same lookback window is `gate_held` (precedence: app_aligned > gate_held >
     the self buckets). None keeps the old buckets exactly, and every record's
     `held_by` is None ("couldn't check"), never []. `held_by` is [] when the ledger
-    was read and held nothing, else the sorted gate ids. A `gate_held` record also
+    was read and held nothing, else the sorted gate ids; it is ALWAYS the ledger's
+    result, whatever the basis of the hold. A `gate_held` record also
     carries `bucket_without_hold` (the self bucket it would otherwise have taken,
-    which the rule-change caption counts).
+    which the rule-change caption counts) and `hold_basis` ("ledger" | "capture";
+    None on every other bucket). A `coverage_limited` record carries `coverage_basis`
+    ("log_start" | "capture"). The Enter Now capture rule is in the module docstring.
 
     Returns `None` when `recs_df is None` — the offline-sentinel-collapse
     guard (CLAUDE.md): a FAILED recommendations load must never be silently
@@ -274,18 +324,20 @@ def classify_buys(
     # WHICH stored call it matched (`matched_call`).
     rec_index: dict[str, dict[str, list[date]]] = {}
     weak_bc_index: dict[str, list[date]] = {}
+    # Enter Now rows are indexed apart: per ticker (rec_date, grade). The LATEST one in a buy's window
+    # decides (E6); `already_held` and the lane's own tags are graded by the one shared rule.
+    enter_idx: dict[str, list[tuple[date, str]]] = {}
     if len(recs_df) > 0:
         for _, r in recs_df.iterrows():
             rt = str(r.get("rec_type", "") or "").strip()
             if rt not in _BUY_REC_TYPES:
                 continue
-            # A Watchlist row for a name already held was shown as "Already in
-            # portfolio", not an entry call -- never a match.
-            if rt == "enter_now" and _truthy_flag(r.get("already_held")):
-                continue
             tk = str(r.get("ticker", "") or "").strip().upper()
             rd = _to_date(r.get("rec_date"))
             if not tk or rd is None:
+                continue
+            if rt == "enter_now":
+                enter_idx.setdefault(tk, []).append((rd, _eca.entry_call_grade(r)))
                 continue
             if rt == "buy_candidate":
                 cs = r.get("composite_score")
@@ -326,6 +378,11 @@ def classify_buys(
 
         lo = D - timedelta(days=match_lookback_days)
         matched_call = _first_match(rec_index.get(tk, {}), lo, D)
+        # Enter Now: the latest capture dated in [lo, D] decides.
+        _en_window = [(d_, g_) for d_, g_ in enter_idx.get(tk, []) if lo <= d_ <= D]
+        en_grade = max(_en_window, key=lambda x: x[0])[1] if _en_window else None
+        if matched_call is None and en_grade == _wlc.GRADE_CALL:
+            matched_call = "enter_now"
         has_rec = matched_call is not None
         rule_reclassified = (not has_rec) and any(
             lo <= rd <= D for rd in weak_bc_index.get(tk, []))
@@ -340,13 +397,25 @@ def classify_buys(
         else:
             self_bucket = "coverage_limited"
         bucket_without_hold = None
+        hold_basis = None
+        coverage_basis = None
         if has_rec:
             bucket = "app_aligned"
         elif held_by:
             bucket = "gate_held"
             bucket_without_hold = self_bucket
+            hold_basis = HOLD_BASIS_LEDGER
+        elif en_grade == _wlc.GRADE_HELD:
+            bucket = "gate_held"
+            bucket_without_hold = self_bucket
+            hold_basis = HOLD_BASIS_CAPTURE
+        elif en_grade == _wlc.GRADE_COVERAGE:
+            bucket = "coverage_limited"
+            coverage_basis = COVERAGE_BASIS_CAPTURE
         else:
             bucket = self_bucket
+            if bucket == "coverage_limited":
+                coverage_basis = COVERAGE_BASIS_LOG_START
 
         shares = _f(t.get("shares"))
         price  = _f(t.get("price"))
@@ -361,6 +430,8 @@ def classify_buys(
             "matched_call": matched_call,
             "held_by":     held_by,
             "bucket_without_hold": bucket_without_hold,
+            "hold_basis":  hold_basis,
+            "coverage_basis": coverage_basis,
             "user_thesis": t.get("user_thesis"),
             "situational_category": t.get("situational_category"),
             # ── fields compute_outcomes() reads (same shape as
@@ -438,8 +509,24 @@ GATE_HELD_METRIC_LABEL = "Bought while held — avg alpha vs SPY"
 
 GATE_HELD_LEDGER_NONE_LINE = (
     "⚪ The gate-hold ledger couldn't be read, so buys of names a gate held aren't "
-    "separated out — they count as your own here."
+    "separated out — they count as your own here. Buys of a Watchlist name 🏠 Grow Today held "
+    "when the scan captured it are still separated out."
 )
+
+
+def capture_coverage_caption(n) -> "str | None":
+    """My Edge caption for buys of a Watchlist name the scan captured while 🏠 Grow Today had no
+    decision on it (it abstained, couldn't be read, or a check couldn't run): shown apart, never graded
+    for or against the owner. `n` = `n_coverage_capture`. None unless n > 0 (also for a non-number)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return (f"{n} buy(s) of a Watchlist name the scan captured while 🏠 Grow Today had no decision on "
+            "it (it abstained, couldn't be read, or a check couldn't run) are shown apart: not "
+            "graded for or against you.")
 
 
 def gate_held_building_line(n, min_sample_n) -> str:
@@ -453,9 +540,11 @@ def gate_held_caption(lookback_days) -> str:
     return (
         "Names the app held back under a gate (S&P 500 trend, macro, bear-day, "
         "sector, beta, news, R:R, price stretch, cooldown, correlation or size caps) in the "
-        f"{lookback_days} days before the buy. Holds the app couldn't check (unread "
-        "data) and pacing or flat-day names aren't recorded, so a buy of one of "
-        "those still counts as your own."
+        f"{lookback_days} days before the buy, from the gate-hold ledger; or, for a Watchlist "
+        "name, 🏠 Grow Today held it when the scan captured it (a firm veto or a day hold, "
+        "counted on its own capture basis). A hold the capture couldn't decide is shown apart, "
+        "not graded. Elsewhere, holds the ledger doesn't record (unread data, pacing, flat-day names) aren't "
+        "counted, so a buy of one of those still counts as your own."
     )
 
 
@@ -526,10 +615,14 @@ def self_vs_engine_summary(
           "n_app_aligned": int, "n_self_out_of_scope": int,
           "n_self_in_scope": int, "n_self_graded": int,
           "n_self_in_scope_graded": int, "n_self_out_of_scope_graded": int,
-          "n_coverage_limited": int,
+          "n_coverage_limited": int,    # coverage_limited buys from BEFORE the reliable log start
+          "n_coverage_capture": int,    # coverage_limited buys of a Watchlist name the scan captured
+                                        # with no Grow Today decision (shown apart, never graded)
           "n_rule_reclassified": int,   # graded self trades that matched ONLY a
                                         # below-bar/unscored buy_candidate
           "n_gate_held": int,           # every gate_held buy (matured or not)
+          "n_gate_held_capture": int,   # of those, held on the Enter Now capture basis (the rest:
+                                        # the gate-hold ledger); the two add up to n_gate_held
           "n_gate_held_moved": int,     # gate_held buys that would otherwise have
                                         # been self_in_scope / self_out_of_scope,
                                         # dated on/before GATE_HELD_RULE_SINCE
@@ -605,12 +698,19 @@ def self_vs_engine_summary(
             sum(1 for r in buckets["self_in_scope"] if _is_graded(r)),
         "n_self_out_of_scope_graded":
             sum(1 for r in buckets["self_out_of_scope"] if _is_graded(r)),
-        "n_coverage_limited":   len(buckets["coverage_limited"]),
+        "n_coverage_limited":
+            sum(1 for r in buckets["coverage_limited"]
+                if r.get("coverage_basis") != COVERAGE_BASIS_CAPTURE),
+        "n_coverage_capture":
+            sum(1 for r in buckets["coverage_limited"]
+                if r.get("coverage_basis") == COVERAGE_BASIS_CAPTURE),
         # Same graded self population as self_graded["n"] (never hardcoded).
         "n_rule_reclassified":
             sum(1 for r in self_graded_items
                 if _is_graded(r) and r.get("rule_reclassified")),
         "n_gate_held":          len(buckets["gate_held"]),
+        "n_gate_held_capture":
+            sum(1 for r in buckets["gate_held"] if r.get("hold_basis") == HOLD_BASIS_CAPTURE),
         # Every gate_held buy that the old rule counted as self-initiated (unfiltered,
         # like n_self_in_scope) AND dated on or before GATE_HELD_RULE_SINCE: the
         # one-time caption's "earlier buy(s) moved out" (a later buy was never graded

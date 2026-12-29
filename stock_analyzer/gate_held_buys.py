@@ -49,7 +49,8 @@ import pandas as pd
 
 from stock_analyzer.constants import COMPOSITE_BUY
 from stock_analyzer.entry_call_action import (
-    ENTRY_CALL_REC_TYPES, _call_date, _norm_text, _truthy_flag)
+    ENTRY_CALL_REC_TYPES, REASON_GROW_UNREAD_OR_UNCHECKED, _call_date, _norm_text, _truthy_flag,
+    not_entry_call_reason)
 from stock_analyzer.trade_day import et_day
 
 
@@ -435,8 +436,11 @@ def buy_call_tickers(recs_df) -> "set | None":
     """{TICKER} of the names with an entry call (`ENTRY_CALL_REC_TYPES`) in a
     `recommendations` frame (the caller passes one day's rows), or None when the frame
     is None / has no ticker or rec_type column (couldn't check). A Watchlist
-    `enter_now` row flagged `already_held` was shown as "Already in portfolio", not an
-    entry call, so it isn't one. An empty frame is `set()` (checked, none).
+    `enter_now` row that `entry_call_action.not_entry_call_reason` rules out (already held,
+    the lane's own non-buy call, or a Grow Today hold) isn't one. A row captured with no
+    decision (Grow abstained / unread / unchecked) still counts as a call here: this is a
+    claim site ("it was not a buy call"), so it never claims what the capture could not
+    decide. An empty frame is `set()` (checked, none).
 
     Used by the surfaces that say "it was not a buy call" about a bought, held-back
     name: a call the same day wins (D4, "any call wins")."""
@@ -451,8 +455,10 @@ def buy_call_tickers(recs_df) -> "set | None":
         rt = _norm_text(r.get("rec_type")).lower()
         if rt not in ENTRY_CALL_REC_TYPES:
             continue
-        if rt == "enter_now" and _truthy_flag(r.get("already_held")):
-            continue
+        if rt == "enter_now":
+            why = not_entry_call_reason(r)
+            if why is not None and why != REASON_GROW_UNREAD_OR_UNCHECKED:
+                continue
         tk = _norm_text(r.get("ticker"))
         if tk:
             out.add(tk)

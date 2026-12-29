@@ -12,6 +12,7 @@ compute_protective_alerts, the market-tone/diagnostic assembly in
 compute_morning_picks, and the snapshot-row filtering + pullback framing in
 compute_eod/_assess_pullback. See docs/plans/test-automation.md for scope.
 """
+import contextlib
 import importlib
 import sys
 from datetime import date, timedelta
@@ -1462,6 +1463,15 @@ def _watchlist_bundle(**overrides):
     return base
 
 
+@contextlib.contextmanager
+def _prior_day_reads(prior_recs):
+    with patch("stock_analyzer.headless_alert_engine.db.load_recommendations_or_none",
+               return_value=prior_recs if prior_recs is not None else pd.DataFrame()), \
+         patch("stock_analyzer.headless_alert_engine.db.load_budget_allocations_or_none",
+               side_effect=lambda day: {}):
+        yield
+
+
 def _watchlist_patches(bundle, *, exit_signals=None, prior_recs=None, save_side_effect=None):
     return [
         patch("stock_analyzer.headless_alert_engine.db.load_holdings_or_none",
@@ -1474,8 +1484,9 @@ def _watchlist_patches(bundle, *, exit_signals=None, prior_recs=None, save_side_
         patch("stock_analyzer.headless_alert_engine.load_bundle", return_value=bundle),
         patch("stock_analyzer.headless_alert_engine.db.load_exit_signals_or_none",
               return_value=exit_signals if exit_signals is not None else pd.DataFrame()),
-        patch("stock_analyzer.headless_alert_engine.db.load_recommendations_or_none",
-              return_value=prior_recs if prior_recs is not None else pd.DataFrame()),
+        # D-B reads the prior day's recs AND its allocations (a day-aware, readable-and-empty fake):
+        # one entry here keeps the callers' positional `patches[0..6]` indexing intact.
+        _prior_day_reads(prior_recs),
         patch("stock_analyzer.headless_alert_engine.db.save_recommendations",
               side_effect=save_side_effect) if save_side_effect else
         patch("stock_analyzer.headless_alert_engine.db.save_recommendations",

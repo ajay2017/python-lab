@@ -387,6 +387,7 @@ def _wle(entry_context, *, ctx=None, held=HELD, watchlist=("X",), data_drop=()):
         P("db.load_exit_signals_or_none", return_value=pd.DataFrame())
         P("db.load_trades_or_none", return_value=pd.DataFrame())
         P("db.load_recommendations_or_none", return_value=pd.DataFrame())
+        P("db.load_budget_allocations_or_none", side_effect=lambda day: {})   # D-B reads the prior day's allocations
         P("db.save_recommendations", return_value={"error": None})
         P("is_trading_day", return_value=True)
         P("db.load_gate_holds_on_day_or_none", return_value={})
