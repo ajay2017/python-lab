@@ -9,7 +9,9 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
                         names, upper-cased and de-duplicated.
   * `subject`        -- short verbs ("Sell KO, DELL · Watch AAA · Buy LIN, HUBB +1 more"), at most
                         four names, then the "no sizes" / "Watchlist not checked" /
-                        "new: ROK" suffixes. None without a buy (the caller never sends
+                        "new: ROK" suffixes. A Watchlist name whose card is not a buy follows its
+                        card: "Not buying LIN" / "No decision on XYZ" (`kinds`, from
+                        `watchlist_card_call.kinds`). None without a name (the caller never sends
                         without one).
   * `preview`        -- the hidden inbox-preview line, capped at 140 characters.
   * `still_ready_line` -- one names-only line for the names that were also Ready yesterday.
@@ -42,7 +44,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from stock_analyzer import conditional_exit, pick_order, watchlist_lane
+from stock_analyzer import conditional_exit, pick_order, watchlist_card_call, watchlist_lane
 
 _PREFIX = "DRISHTA · "
 _SUBJECT_NAMES = 4        # names shown in the subject before "+N more" (display length)
@@ -74,7 +76,7 @@ UNSIZED_BUY_EACH = ("Each is a buy; no size in this email: 🏠 Grow Today state
 OTHER_BUYS_TITLE = "OTHER BUYS TODAY"
 # C5d (owner Q1 = C): the email carries no zone / "check the price" advice for a Watchlist card (its
 # zone is re-centred on today's price at every rebuild); it points to Home's re-check instead.
-WATCHLIST_RECHECK_LINE = ("🏠 Grow Today re-checks each 📋 Watchlist buy in this email when you "
+WATCHLIST_RECHECK_LINE = ("🏠 Grow Today re-checks each 📋 Watchlist name in this email when you "
                           "open it and states today's call on it, or that it can't decide.")
 
 
@@ -156,9 +158,19 @@ def _dedupe(tickers) -> "list[str]":
     return [t for t in dict.fromkeys(str(x or "").strip() for x in (tickers or [])) if t]
 
 
+_UNBOUGHT = (watchlist_card_call.KIND_NOT_TODAY, watchlist_card_call.KIND_NO_DECISION)
+
+
+def _kind_map(kinds) -> dict:
+    """{TICKER: kind} from `watchlist_card_call.kinds` (anything else is empty: every name a buy)."""
+    if not isinstance(kinds, dict):
+        return {}
+    return {_tk(t): k for t, k in kinds.items() if _tk(t)}
+
+
 def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked: bool,
             new_names, watchlist_not_shown: bool = False,
-            watch_tickers=()) -> "str | None":
+            watch_tickers=(), kinds=None) -> "str | None":
     """'DRISHTA · Sell KO, DELL · Buy LIN, HUBB +1 more · no sizes · Watchlist not checked
     · new: ROK'. Sells first, then buys; the first four names are shown, consecutive names
     with the same verb are joined, and a longer list ends '+N more'. Suffixes in this
@@ -166,13 +178,25 @@ def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked
     (two names, then ' +N'). `watchlist_not_shown` (the render-crash fallback) words the
     Watchlist suffix 'Watchlist not shown' instead. `watch_tickers` (B1, `watch_tickers` of the
     exit box) get the verb 'Watch', between the sells and the buys, and count toward the four
-    names. None when there is no buy."""
+    names. None when there is no buy.
+    `kinds` ({TICKER: kind} from `watchlist_card_call.kinds`, EmailUnsizedReadyOpenNow Q2 = A'):
+    only the Watchlist names it lists as "not_today" / "no_decision" leave the 'Buy' group, for
+    'Not buying LIN' and 'No decision on XYZ' (in that order, after the buys, under the same four-name
+    cap), so the subject never says 'Buy' above a card that says it is not a buy, and never says
+    'Not buying' for a name the card calls no decision. Every other name (the top pick, the other
+    picks, a Watchlist buy) stays in 'Buy'. 'no sizes' reads over the 'Buy' group only (a non-buy
+    never carries a size), and an email whose only names are non-buys still has a subject."""
     sells, buys = _dedupe(sell_tickers), _dedupe(buy_tickers)
     if not buys:
         return None
     watches = [t for t in _dedupe(watch_tickers) if t not in sells]
+    km = _kind_map(kinds)
+    buy_group = [t for t in buys if km.get(_tk(t)) not in _UNBOUGHT]
+    not_buying = [t for t in buys if km.get(_tk(t)) == watchlist_card_call.KIND_NOT_TODAY]
+    no_decision = [t for t in buys if km.get(_tk(t)) == watchlist_card_call.KIND_NO_DECISION]
     names = ([("Sell", t) for t in sells] + [("Watch", t) for t in watches]
-             + [("Buy", t) for t in buys])
+             + [("Buy", t) for t in buy_group] + [("Not buying", t) for t in not_buying]
+             + [("No decision on", t) for t in no_decision])
     shown = names[:_SUBJECT_NAMES]
     groups: "list[list]" = []        # [verb, [tickers]] in order
     for verb, t in shown:
@@ -184,7 +208,7 @@ def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked
     if len(names) > _SUBJECT_NAMES:
         text += f" +{len(names) - _SUBJECT_NAMES} more"
     out = _PREFIX + text
-    if not sizes_shown:
+    if buy_group and not sizes_shown:
         out += " · no sizes"
     if watchlist_unchecked:
         out += " · Watchlist not shown" if watchlist_not_shown else " · Watchlist not checked"
@@ -197,13 +221,16 @@ def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked
 
 
 def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
-            new_names, watchlist_not_shown: bool = False, watch_tickers=()) -> str:
+            new_names, watchlist_not_shown: bool = False, watch_tickers=(),
+            kinds=None) -> str:
     """The hidden inbox-preview line, parts joined with ' · ': 'Watchlist not checked this
     run', 'New since 9:45 AM: ROK', 'Sell KO, DELL first', then up to four buys ('LIN 9 sh
     (~$1,593)', 'LIN 9 sh' without dollars, 'LIN (no size)' without shares) and '+N more'.
     `buys` = [(ticker, shares | None, dollars | None)]. `watchlist_not_shown` (the render-crash
     fallback) leads with 'Watchlist names not shown this run' instead. Cut at 140
-    characters, ending '…'. `watch_tickers` (B1) add 'Watch DELL' after the 'Sell ... first' part."""
+    characters, ending '…'. `watch_tickers` (B1) add 'Watch DELL' after the 'Sell ... first' part.
+    `kinds` (as in `subject`): a name with no size reads 'XYZ (not a buy)' or 'XYZ (no decision)' when
+    its card says so, 'XYZ (no size)' otherwise."""
     parts: "list[str]" = []
     if watchlist_unchecked:
         parts.append("Watchlist names not shown this run" if watchlist_not_shown
@@ -218,13 +245,16 @@ def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
     if watches:
         parts.append("Watch " + ", ".join(watches))
     rows = list(buys or [])
+    km = _kind_map(kinds)
+    _no_size = {watchlist_card_call.KIND_NOT_TODAY: "not a buy",
+                watchlist_card_call.KIND_NO_DECISION: "no decision"}
     for t, sh, dollars in rows[:_PREVIEW_BUYS]:
         if sh:
             txt = f"{t} {int(sh)} sh"
             if dollars:
                 txt += f" (~${float(dollars):,.0f})"
         else:
-            txt = f"{t} (no size)"
+            txt = f"{t} ({_no_size.get(km.get(_tk(t)), 'no size')})"
         parts.append(txt)
     if len(rows) > _PREVIEW_BUYS:
         parts.append(f"+{len(rows) - _PREVIEW_BUYS} more")

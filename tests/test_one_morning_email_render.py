@@ -12,6 +12,7 @@ Pins:
   * a composite one tenth under a band edge prints a decimal in every card.
 """
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -98,26 +99,37 @@ def test_the_two_documented_label_changes_actually_happened():
     assert "#1 ENTRY TODAY" in _GOLDEN["daily_action_html_b"]       # HEAD had the old text
 
 
+_CARD_RE = re.compile(
+    r'\n        <div style="border-left:4px solid #[0-9a-f]{6};background:#1c1917;'
+    r'border-radius:0 6px 6px 0;\n {20}padding:12px 16px.*?\n        </div>', re.S)
+
+
+def _swap_cards(golden_html, cards):
+    """HEAD's golden render with each Watchlist card block replaced by the card's CURRENT render.
+    EmailUnsizedReadyOpenNow (2026-12-29): ENT / ENT2 carry no order line, so their cards are now
+    "no decision" cards (T11 in test_email_unsized_card pins a sized buy card byte for byte against
+    HEAD); what stays pinned here is everything AROUND the cards: the subject, the shell, the
+    footer. The golden file itself is never regenerated."""
+    found = _CARD_RE.findall(golden_html)
+    assert len(found) == len(cards)
+    for old, new in zip(found, cards):
+        assert "READY TO ENTER" in old            # HEAD's cards: the old buy header on an unsized entry
+        golden_html = golden_html.replace(old, new, 1)
+    return golden_html
+
+
 def test_watchlist_entries_email_is_byte_identical_to_head_after_the_card_helper_split():
     c = notify.render_watchlist_entries_email(
         [ENT, ENT2], T, budget=BUDGET, gate_degraded=True, fit_read=True, beta_read=False,
         unpriced_line="Part (PLTR)", wash_notes={"WLB": "Wash"}, entry_run={"tone_state": "ok"})
-    # PickZoneGuardEmailOnly follow-on (Q6): the card prints no card-level "entry $lo-$hi" /
-    # "stop $S" (the entry's sizing has no band here, so no order line either); R:R stays. With
-    # no order line the card prints no size either: the "Suggested size" line and the capital-basis
-    # line under it ("That risk ...") are gone. The golden file itself is never regenerated.
-    _size_div = ('<div style="color:#f1f5f9;font-size:13px;margin-top:6px"><b style="color:#f59e0b">'
-                 'Suggested size:</b> 4 shares  ·  ~$400  ·  risking ~$24</div>'
-                 '<div style="color:#94a3b8;font-size:11px;margin-top:3px">⚖️ That risk is ~0.2% of '
-                 'your net capital (vs 0.2% of gross book) — you&#39;re trading on margin, so it&#39;s a '
-                 'larger share of the capital you actually hold.</div>')
-    assert _GOLDEN["wl_html_c"].count(_size_div) == 1
-    golden_c = _GOLDEN["wl_html_c"].replace("entry $99.00–$101.00  ·  R:R 2.5:1  ·  stop $94.00",
-                                            "R:R 2.5:1").replace(_size_div, "")
+    golden_c = _swap_cards(_GOLDEN["wl_html_c"], [
+        notify._watchlist_card_html(ENT, BUDGET, {"WLB": "Wash"}),
+        notify._watchlist_card_html(ENT2, BUDGET, {"WLB": "Wash"})])
     assert golden_c != _GOLDEN["wl_html_c"]
     assert (c[0], c[1]) == (_GOLDEN["wl_subject_c"], golden_c)
     d = notify.render_watchlist_entries_email([ENT2], T)
-    assert (d[0], d[1]) == (_GOLDEN["wl_subject_d"], _GOLDEN["wl_html_d"])
+    assert (d[0], d[1]) == (_GOLDEN["wl_subject_d"],
+                            _swap_cards(_GOLDEN["wl_html_d"], [notify._watchlist_card_html(ENT2, None, None)]))
 
 
 def test_the_card_helper_with_no_tag_equals_the_card_inside_the_watchlist_email():
@@ -145,17 +157,19 @@ def _one(**kw):
 def test_pick_only_one_email_has_no_lane_header_and_the_top_scan_pick():
     s, html = _one(watchlist_entries=[], still_ready=[])
     assert "TOP SCAN PICK" in html
-    assert "WATCHLIST · NEWLY READY" not in html
+    assert "FROM YOUR WATCHLIST" not in html
     assert "Still Ready" not in html
-    assert "today&#x27;s buys in one email" in html and "one decisive call" not in html
+    assert "today&#x27;s calls in one email" in html and "one decisive call" not in html
 
 
 def test_watchlist_only_day_renders_cards_under_the_lane_header_with_no_pick_card():
     s, html = _one(pick=None, watchlist_entries=[ENT, ENT2], still_ready=[])
     assert "TOP SCAN PICK" not in html
-    assert "📋 WATCHLIST · NEWLY READY TO ENTER (2)" in html
-    assert html.index("WATCHLIST · NEWLY READY") < html.index("WLB") < html.index("RRR")
-    assert "READY TO ENTER" in html
+    assert "📋 FROM YOUR WATCHLIST (2)" in html
+    assert html.index("FROM YOUR WATCHLIST") < html.index("WLB") < html.index("RRR")
+    # ENT / ENT2 carry no order line: each card says "no decision", never "ready to enter"
+    # (EmailUnsizedReadyOpenNow; a sized buy card is pinned in test_email_unsized_card T11)
+    assert html.count("NO DECISION") == 2 and "READY TO ENTER" not in html
     # the basis sentence is for a pick only; the Watchlist sentence replaces it here
     assert "Composite + momentum both confirm" not in html
     assert ("📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
@@ -165,7 +179,7 @@ def test_watchlist_only_day_renders_cards_under_the_lane_header_with_no_pick_car
 
 def test_both_pick_and_cards_put_the_pick_first_then_lane_then_other_buys():
     _, html = _one(watchlist_entries=[ENT], others=[OTHER], still_ready=[])
-    assert (html.index("TOP SCAN PICK") < html.index("WATCHLIST · NEWLY READY")
+    assert (html.index("TOP SCAN PICK") < html.index("FROM YOUR WATCHLIST")
             < html.index("OTHER BUYS TODAY"))
     assert "Composite + momentum both confirm the top scan pick" in html
     assert "ENTER NOW checks" in html
@@ -178,9 +192,9 @@ def test_footer_order_basis_then_watchlist_sentence_then_the_recheck_line():
     assert (html.index("both confirm the top scan pick")
             < html.index("📋 Watchlist names cleared the same ENTER NOW")
             < html.index("open the app for full context.")
-            < html.index("re-checks each 📋 Watchlist buy in this email"))
+            < html.index("re-checks each 📋 Watchlist name in this email"))
     assert "Check price is still in the entry zone" not in html
-    assert html.count("re-checks each 📋 Watchlist buy in this email") == 1
+    assert html.count("re-checks each 📋 Watchlist name in this email") == 1
 
 
 def test_entry_run_footer_lines_render_one_div_each_inside_the_footer_when_entries_exist():

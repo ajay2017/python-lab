@@ -129,6 +129,7 @@ from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import watchlist_lane_call   # WatchlistLaneCall: the D-B log line
+from stock_analyzer import watchlist_card_call   # EmailUnsizedReadyOpenNow: what each emailed card states
 from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import behind_close_guard
@@ -3980,13 +3981,20 @@ def _run_scan(now_et, force: bool) -> int:
             _watch = morning_email.watch_tickers(exit_alerts)   # B1: watch-the-close stops
             _sizes = morning_email.sizes_shown(top_pick, _wle_entries)
             _wl_unchecked = _wl_state != "ok"
+            # EmailUnsizedReadyOpenNow (Q2 = A'): the subject and preview group each Watchlist name by
+            # what its CARD states (`watchlist_card_call.decide`), never by a share count, so a
+            # "no decision" name never reads "Not buying". Display only: `_names`, `_new`, the
+            # fingerprint and the sent record below are unchanged.
+            _wl_kinds = watchlist_card_call.kinds(
+                _wle_entries, _budget_for_email, skip=morning_email.buy_names(top_pick, []))
             subject = morning_email.subject(
                 _sells, _names, sizes_shown=_sizes,
-                watchlist_unchecked=_wl_unchecked, new_names=_new, watch_tickers=_watch)
+                watchlist_unchecked=_wl_unchecked, new_names=_new, watch_tickers=_watch,
+                kinds=_wl_kinds)
             preview = morning_email.preview(
                 _sells, morning_email.buy_rows(top_pick, _wle_entries),
                 watchlist_unchecked=_wl_unchecked, new_since_at=_at, new_names=_new,
-                watch_tickers=_watch)
+                watch_tickers=_watch, kinds=_wl_kinds)
             _sent_names = _names
             _wl_in_email = len(_wle_entries)
             html = None
@@ -4008,6 +4016,7 @@ def _run_scan(now_et, force: bool) -> int:
                     preview_text=preview,
                     new_tags=_new_tags,
                     list_label="this email",
+                    slot_time=budget_room.clock_et(now_et),
                     **_wl_kw,
                     **_unpriced_kw,
                 )
@@ -4030,11 +4039,11 @@ def _run_scan(now_et, force: bool) -> int:
                     subject = morning_email.subject(
                         _sells, _sent_names, sizes_shown=morning_email.sizes_shown(top_pick, []),
                         watchlist_unchecked=True, new_names=[], watchlist_not_shown=True,
-                        watch_tickers=_watch)
+                        watch_tickers=_watch, kinds=_wl_kinds)
                     preview = morning_email.preview(
                         _sells, morning_email.buy_rows(top_pick, []),
                         watchlist_unchecked=True, new_since_at=None, new_names=[],
-                        watchlist_not_shown=True, watch_tickers=_watch)
+                        watchlist_not_shown=True, watch_tickers=_watch, kinds=_wl_kinds)
                     subject, html = render_daily_action_email(
                         top_pick=top_pick,
                         exit_alerts=exit_alerts,

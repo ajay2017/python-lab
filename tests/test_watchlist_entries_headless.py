@@ -65,6 +65,16 @@ def _wl_card(ticker, action="ENTER_NOW", score=70.0):
     }
 
 
+def _buy_card(ticker, **kw):
+    """`_wl_card` with a SIZED buy: the band brackets the sizing's own price (400 / 4 = 100), so the
+    email card has an order line and prints as a buy (EmailUnsizedReadyOpenNow: a card with no order
+    line is "not a buy", and prints none of the buy card's lines)."""
+    card = _wl_card(ticker, **kw)
+    card["sizing"] = {"shares": 4, "total_cost": 400.0, "entry_lo": 95.0, "entry_hi": 105.0,
+                      "stop": 90.0, "port_pct": 4.0, "portfolio_value": 10000.0}
+    return card
+
+
 def _holdings_df(rows):
     cols = ["Ticker", "Shares", "Avg Cost ($)"]
     return pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame(columns=cols)
@@ -716,7 +726,7 @@ def test_account_cash_lookup_failure_falls_back_to_unknown_basis_not_unlevered()
 
 def test_render_watchlist_entries_email_subject_lists_tickers():
     from stock_analyzer.notify import render_watchlist_entries_email
-    entries = [_wl_card("NVDA"), _wl_card("AMD")]
+    entries = [_buy_card("NVDA"), _buy_card("AMD")]
     subject, html = render_watchlist_entries_email(entries, built_at="2026-09-10T09:45:00")
     assert "NVDA" in subject and "AMD" in subject
     assert "NVDA" in html and "AMD" in html
@@ -724,7 +734,7 @@ def test_render_watchlist_entries_email_subject_lists_tickers():
 
 def test_render_watchlist_entries_email_bolds_markdown_in_summary_not_literal():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["summary"] = "Score 70/100 · **all conditions align** for opening a position."
     subject, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
     assert "**" not in html, "literal markdown bold leaked into raw HTML"
@@ -733,7 +743,7 @@ def test_render_watchlist_entries_email_bolds_markdown_in_summary_not_literal():
 
 def test_render_watchlist_entries_email_escapes_html_metacharacters():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["summary"] = "<script>alert(1)</script>"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
     assert "<script>alert(1)</script>" not in html
@@ -743,7 +753,7 @@ def test_render_watchlist_entries_email_escapes_html_metacharacters():
 def test_render_watchlist_entries_email_gate_degraded_disclosure_present():
     from stock_analyzer.notify import render_watchlist_entries_email
     _, html = render_watchlist_entries_email(
-        [_wl_card("NVDA")], built_at="2026-09-10T09:45:00", gate_degraded=True,
+        [_buy_card("NVDA")], built_at="2026-09-10T09:45:00", gate_degraded=True,
     )
     assert "Portfolio-beta fit check unavailable" in html
 
@@ -751,7 +761,7 @@ def test_render_watchlist_entries_email_gate_degraded_disclosure_present():
 def test_render_watchlist_entries_email_no_disclosure_when_not_degraded():
     from stock_analyzer.notify import render_watchlist_entries_email
     _, html = render_watchlist_entries_email(
-        [_wl_card("NVDA")], built_at="2026-09-10T09:45:00", gate_degraded=False,
+        [_buy_card("NVDA")], built_at="2026-09-10T09:45:00", gate_degraded=False,
     )
     assert "Portfolio-beta fit check unavailable" not in html
 
@@ -760,7 +770,7 @@ def test_render_watchlist_entries_email_shows_deterioration_warning_when_present
     """2026-09-16 ENVA follow-on — the email carries the same warn-only
     disclosure the app page shows, escaped for the raw-HTML email context."""
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["deterioration_warning"] = (
         "📉 NVDA's own recent price action shows a broken trend / deep "
         "drawdown — down 22.0% from its ~3-month high and recently below "
@@ -778,13 +788,13 @@ def test_render_watchlist_entries_email_no_deterioration_warning_when_absent():
     """No `deterioration_warning` key at all (every pre-existing card shape)
     must not render an empty div or raise."""
     from stock_analyzer.notify import render_watchlist_entries_email
-    _, html = render_watchlist_entries_email([_wl_card("NVDA")], built_at="2026-09-10T09:45:00")
+    _, html = render_watchlist_entries_email([_buy_card("NVDA")], built_at="2026-09-10T09:45:00")
     assert "own recent price action" not in html
 
 
 def test_render_watchlist_entries_email_escapes_deterioration_warning_metacharacters():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["deterioration_warning"] = "<script>alert(1)</script>"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
     assert "<script>alert(1)</script>" not in html
@@ -795,7 +805,7 @@ def test_render_watchlist_entries_email_escapes_deterioration_warning_metacharac
 
 def test_render_watchlist_entries_email_caution_tier_gets_amber_header_and_text():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["deterioration_warning"] = "chart looks broken"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
     assert "#f59e0b" in html
@@ -804,7 +814,7 @@ def test_render_watchlist_entries_email_caution_tier_gets_amber_header_and_text(
 
 def test_render_watchlist_entries_email_clean_tier_gets_green_header_no_caution_text():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
     assert "#22c55e" in html
     assert "WITH CAUTION" not in html
@@ -814,7 +824,7 @@ def test_render_watchlist_entries_email_clean_tier_gets_green_header_no_caution_
 
 def test_render_watchlist_entries_email_shows_economics_line_hand_checked():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["economics"] = {
         "state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25,
@@ -832,7 +842,7 @@ def test_render_watchlist_entries_email_breakeven_never_understates_the_bar():
     from stock_analyzer.notify import render_watchlist_entries_email
     import re as _re
     for be, expected in ((32.258, 33), (31.25, 32), (30.0, 30), (33.7, 34)):
-        card = _wl_card("NVDA")
+        card = _buy_card("NVDA")
         card["economics"] = {
             "state": "ok", "risk_per_share": 2.59, "risk_pct": 7.5,
             "gain_per_share": 5.44, "target": 39.94, "breakeven_pct": be,
@@ -847,7 +857,7 @@ def test_render_watchlist_entries_email_breakeven_never_understates_the_bar():
 
 def test_render_watchlist_entries_email_no_economics_line_when_unpriced():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["economics"] = {"state": "unpriced", "risk_per_share": None, "risk_pct": None,
                           "gain_per_share": None, "target": None, "breakeven_pct": None}
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
@@ -856,7 +866,7 @@ def test_render_watchlist_entries_email_no_economics_line_when_unpriced():
 
 def test_render_watchlist_entries_email_never_uses_forecast_language():
     from stock_analyzer.notify import render_watchlist_entries_email
-    card = _wl_card("NVDA")
+    card = _buy_card("NVDA")
     card["economics"] = {
         "state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25,
@@ -866,6 +876,25 @@ def test_render_watchlist_entries_email_never_uses_forecast_language():
     assert "confidence" not in lowered
     assert "probability" not in lowered
     assert "odds" not in lowered
+
+
+# ── EmailUnsizedReadyOpenNow: the non-buy twins of the buy-card tests above ──
+
+def test_render_watchlist_entries_email_unsized_card_is_not_a_buy_and_prints_no_buy_lines():
+    """`_wl_card` carries no sizing, so its email card is "no decision": none of the buy card's
+    lines (the advisor summary, the economics line, the deterioration warning) print on it."""
+    from stock_analyzer.notify import render_watchlist_entries_email
+    card = _wl_card("NVDA")
+    card["summary"] = "Score 70/100 · **all conditions align** · open the position today."
+    card["economics"] = {"state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
+                         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25}
+    card["deterioration_warning"] = "broken trend / deep drawdown"
+    _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
+    assert "NO DECISION" in html and "READY TO ENTER" not in html
+    for gone in ("all conditions align", "open the position", "break even", "broken trend",
+                 "WITH CAUTION", "#22c55e"):
+        assert gone not in html, gone
+    assert "R:R 2.5:1" in html and "NVDA" in html
 
 
 # ── sizing block (2026-09-22, F-272 email parity) ────────────────────────────
@@ -909,7 +938,9 @@ def test_render_watchlist_entries_email_portfolio_unknown_shows_reason_not_share
     card = _wl_card("NVDA")
     card["sizing"] = {"portfolio_unknown": True, "sizing_version": 3}
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "Position sizing unavailable" in html
+    # EmailUnsizedReadyOpenNow: the card says "no decision" in 🏠 Home's own words (one voice)
+    assert "NO DECISION" in html and "READY TO ENTER" not in html
+    assert "Not sized: portfolio value unknown." in html
     assert "Suggested size" not in html
 
 
@@ -919,8 +950,9 @@ def test_render_watchlist_entries_email_stop_infeasible_renders_reason_via_cap_n
     card["sizing"] = {"stop_infeasible": True, "stop_at": 95.0,
                        "portfolio_value": 40000.0, "sizing_version": 3}
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "No size suggested" in html
-    assert "95.00" in html
+    # EmailUnsizedReadyOpenNow: a stop the price can't clear is "no decision", worded as Home words it
+    assert "NO DECISION" in html and "READY TO ENTER" not in html
+    assert "Not sized: price is at or below the stop." in html
     assert "Suggested size" not in html
 
 
@@ -935,8 +967,9 @@ def test_render_watchlist_entries_email_capital_infeasible_margin_called_still_g
                        "net_capital": -500.0, "portfolio_value": 40000.0,
                        "sizing_version": 3}
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "No size suggested" in html
-    assert "at or below zero" in html
+    # EmailUnsizedReadyOpenNow: not a buy today, with the reason in Home's words
+    assert "NOT A BUY TODAY" in html and "READY TO ENTER" not in html
+    assert "Not sized: net capital is at or below zero." in html
     assert "Suggested size" not in html
 
 
@@ -978,7 +1011,8 @@ def test_render_watchlist_entries_email_full_fields_no_markdown_leak():
     card = _wl_card("NVDA")
     card["summary"] = "Score 70/100 · **all conditions align** for opening a position."
     card["sizing"] = {"shares": 10, "total_cost": 1000.0, "portfolio_value": 40000.0,
-                       "sizing_version": 3}
+                       "sizing_version": 3,
+                       "entry_lo": 99.0, "entry_hi": 101.0}
     card["economics"] = {
         "state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25,

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Mock: morning email, a Watchlist name that isn't a sized buy (EmailUnsizedReadyOpenNow, 2026-12-29)</title>
+<style>
+ body{background:#0c0a09;color:#e7e5e4;font-family:Arial,Helvetica,sans-serif;margin:24px}
+ h1{font-size:18px} h2{font-size:14px;color:#a8a29e;margin:4px 0 10px}
+ .wrap{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+ .col{flex:1;min-width:430px;max-width:600px}
+ .mail{background:#1c1917;border:1px solid #292524;border-radius:8px;padding:16px}
+ .subj{background:#292524;border-radius:6px;padding:8px 10px;font-size:13px;margin-bottom:12px}
+ .subj b{color:#a8a29e;font-weight:400}
+ .banner{background:#3b0d0d;border-left:4px solid #ef4444;padding:8px 10px;font-size:13px;margin-bottom:12px}
+ .sect{font-size:12px;font-weight:700;letter-spacing:.4px;margin:18px 0 8px;border-top:1px solid #292524;padding-top:12px}
+ .card{border:1px solid #292524;border-radius:6px;padding:10px 12px;margin-bottom:10px}
+ .hdr{font-size:12px;font-weight:700;letter-spacing:.4px;margin-bottom:6px}
+ .green{color:#22c55e} .amber{color:#f59e0b} .grey{color:#9ca3af} .muted{color:#9ca3af;font-size:12px}
+ .line{font-size:13px;margin:4px 0}
+ .gone{text-decoration:line-through;color:#7f1d1d}
+ .q{outline:2px dashed #f59e0b;outline-offset:3px}
+ .note{font-size:12px;color:#fbbf24;margin:6px 0 0}
+ .legend{font-size:12px;color:#a8a29e;margin:8px 0 18px;max-width:1220px}
+</style></head><body>
+<h1>Morning email on a leverage-held day: a 📋 Watchlist name that isn't a sized buy</h1>
+<div class="legend">Static mock, not the real render. The figures (2.42×, LIN, XYZ, AAA) are examples; every sentence is the app's own text at HEAD 6d2d4d0b, except the new header and section label.
+Left: what the 12-28 email said. Right: the proposal (owner Q1 (a)). <span class="gone">Struck-through</span> = removed. Dashed amber outline = still in question (Q2 subject, Q3 top pick and "Each is a buy" lines).</div>
+<div class="wrap">
+
+<div class="col"><h2>TODAY (HEAD)</h2><div class="mail">
+ <div class="subj"><b>Subject:</b> DRISHTA · Buy LIN, XYZ · no sizes</div>
+ <div class="banner">⛔ Not buying today: account leverage is 2.42× (Robinhood's positions ÷ net capital), at or above your 2.25× limit. New buys are sized again when leverage is under 2.25×.</div>
+ <div class="card"><div class="hdr green">TOP SCAN PICK · HIGH CONVICTION · AAA</div><div class="muted">(no order line)</div></div>
+ <div class="sect green">📋 WATCHLIST · NEWLY READY TO ENTER (2)</div>
+ <div class="card"><div class="hdr green">✅ READY TO ENTER · LIN</div>
+  <div class="line">📐 Not buying today: account leverage is at or above your 2.25× limit.</div>
+  <div class="line">The setup you were waiting for has arrived. … Every entry check passes: open the position today.</div>
+  <div class="muted">Risk / economics lines · News checked · …</div></div>
+ <div class="card"><div class="hdr green">✅ READY TO ENTER · XYZ</div>
+  <div class="line">📐 Size withheld — today's new-position budget couldn't be checked (…).</div>
+  <div class="line">… Every entry check passes: open the position today.</div></div>
+ <div class="line muted">Still Ready since yesterday: BBB. Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none.</div>
+</div></div>
+
+<div class="col"><h2>PROPOSED (Q1 (a))</h2><div class="mail">
+ <div class="subj q"><b>Subject:</b> see Q2: (A′) DRISHTA · Not buying LIN · No decision on XYZ &nbsp;|&nbsp; (C) DRISHTA · Not buying today (leverage 2.42×) &nbsp;|&nbsp; (B) unchanged</div>
+ <div class="banner">⛔ Not buying today: account leverage is 2.42× (Robinhood's positions ÷ net capital), at or above your 2.25× limit. New buys are sized again when leverage is under 2.25×.</div>
+ <div class="card q"><div class="hdr green">TOP SCAN PICK · HIGH CONVICTION · AAA</div><div class="muted">(no order line) — unchanged in this fix; see Q3</div></div>
+ <div class="sect grey">📋 FROM YOUR WATCHLIST (2)</div>
+ <div class="card"><div class="hdr amber">NOT A BUY AT 9:45 AM · LIN</div>
+  <div class="line">📐 Not buying today: account leverage is at or above your 2.25× limit.</div>
+  <div class="line muted">🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.</div>
+  <div class="line gone">… Every entry check passes: open the position today.</div>
+  <div class="line gone">Risk / economics lines · News checked · deferred yesterday</div>
+  <div class="muted">Kept: reward:risk line, "Not checked" lines, wash-sale note, chart-only deterioration caption.</div></div>
+ <div class="card"><div class="hdr grey">NO DECISION · XYZ</div>
+  <div class="line">📐 Size withheld — today's new-position budget couldn't be checked (…).</div>
+  <div class="line muted">🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.</div>
+  <div class="line gone">… Every entry check passes: open the position today.</div></div>
+ <div class="line muted q">Still Ready since yesterday: BBB. Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none. — unchanged in this fix; see Q3</div>
+ <div class="note">A sized buy card (with its order line) is unchanged, byte for byte; it sits under the same "📋 FROM YOUR WATCHLIST" label (🏠 Home's own label for this block), whatever the cards say.</div>
+</div></div>
+
+</div></body></html>

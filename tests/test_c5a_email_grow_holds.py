@@ -252,7 +252,7 @@ def test_iii_a_held_day_with_a_pick_sends_the_pick_and_no_watchlist_name(monkeyp
             morning_extra={"grow": grow_ok(tone="bear")})
     assert r.labels == ["morning-action"] and r.subject == "DRISHTA · Buy AAA"
     assert "HUBB" not in r.html and "ETN" not in r.html
-    assert "WATCHLIST · NEWLY READY" not in r.html
+    assert "FROM YOUR WATCHLIST" not in r.html
     assert r.rc == 0 and _esc(TITLE) not in r.html          # a held day is logged only, no box
     assert any(HELD_LINE in m and "down 0.5% or more in its latest session" in m for m in r.logs)
 

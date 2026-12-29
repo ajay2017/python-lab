@@ -186,7 +186,7 @@ def _esc(t):
 def _wl_card(mo):
     """The Watchlist cards' part of the one morning email (PickZoneGuardEmailOnly follow-on: the
     card states ONE dated "→ Buy today (...): ~N shares between $99.00 and $101.00 ..." line)."""
-    return mo[mo.index("NEWLY READY TO ENTER"):]
+    return mo[mo.index("FROM YOUR WATCHLIST"):]
 
 
 def _buy_line(n):
@@ -281,7 +281,7 @@ def test_watchlist_failure_still_allocates_and_emails_the_picks(monkeypatch):
     # email); the picks are still allocated and emailed first.
     assert s.rc == 1
     assert s.sent == ["morning-action"]
-    assert "WATCHLIST · NEWLY READY" not in s.emails["morning-action"]
+    assert "FROM YOUR WATCHLIST" not in s.emails["morning-action"]
     assert "couldn&#x27;t be checked this run" in s.emails["morning-action"]   # the box says so
     assert "24 shares" in s.emails["morning-action"]
     assert [r["ticker"] for r in s.written] == ["AAA"]
@@ -289,7 +289,7 @@ def test_watchlist_failure_still_allocates_and_emails_the_picks(monkeypatch):
 
 def test_watchlist_failure_control_healthy_watchlist_is_emailed(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)])
-    assert "📋 WATCHLIST · NEWLY READY TO ENTER (1)" in s.emails["morning-action"]
+    assert "📋 FROM YOUR WATCHLIST (1)" in s.emails["morning-action"]
     assert "couldn&#x27;t be checked this run" not in s.emails["morning-action"]
 
 
@@ -338,7 +338,7 @@ def test_unreadable_trades_withhold_every_consuming_size_but_the_buy_still_goes(
     assert "WLB" in mo and "Suggested size" not in mo
     note = _esc(hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why}))
     assert note in mo
-    assert note in mo[mo.index("NEWLY READY TO ENTER"):]       # the Watchlist card carries it too
+    assert note in mo[mo.index("FROM YOUR WATCHLIST"):]       # the Watchlist card carries it too
     for tk in ("AAA", "BBB"):
         r = s.rec_row(tk)
         assert r.get("rec_shares") is None

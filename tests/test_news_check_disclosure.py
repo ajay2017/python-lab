@@ -194,9 +194,20 @@ def test_card_unchecked_reason_distinguishes_feed_down_from_untagged():
 
 # ── email ───────────────────────────────────────────────────────────────────
 def _card(**kw):
+    """A SIZED buy card (the band brackets 400 / 4 = 100): it has an order line, so the email prints
+    it as a buy. A card with no order line is "not a buy" and prints no "News checked" line
+    (EmailUnsizedReadyOpenNow); `_unsized_card` is that twin."""
     c = {"ticker": "AAA", "action": "ENTER_NOW", "score": 80.0, "price": 100.0,
-         "entry_lo": 95.0, "entry_hi": 105.0, "stop": 90.0, "rr": 2.5, "summary": "s"}
+         "entry_lo": 95.0, "entry_hi": 105.0, "stop": 90.0, "rr": 2.5, "summary": "s",
+         "sizing": {"shares": 4, "total_cost": 400.0, "entry_lo": 95.0, "entry_hi": 105.0,
+                    "stop": 90.0, "port_pct": 4.0}}
     c.update(kw)
+    return c
+
+
+def _unsized_card(**kw):
+    c = _card(**kw)
+    c.pop("sizing")
     return c
 
 
@@ -210,6 +221,13 @@ def test_email_shows_news_checked_line_only_when_passed():
         assert "News checked" not in h
     _s, h = render_watchlist_entries_email([_card()], built_at="x")
     assert "News checked" not in h
+
+
+def test_email_news_checked_line_is_a_buy_cards_never_a_non_buys():
+    from stock_analyzer.notify import render_watchlist_entries_email
+    passed = [{"check": "news", "detail": f"3 headlines, avg +0.10 — {BAR}"}]
+    _s, h = render_watchlist_entries_email([_unsized_card(entry_passed=passed)], built_at="x")
+    assert "News checked" not in h and "NO DECISION" in h
 
 
 # ── app.py wiring (structural) ──────────────────────────────────────────────

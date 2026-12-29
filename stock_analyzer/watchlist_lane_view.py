@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer import budget_view, hold_reasons, pick_order, session_phase, watchlist_lane
+from stock_analyzer import (budget_view, pick_order, session_phase, watchlist_card_call,
+                            watchlist_lane)
 
 UNREAD_LINE = "📋 No decision on Watchlist buys: today's Watchlist couldn't be read."
 # The first scan slot is 09:45 ET all year (the Railway cron-scan schedule); not a constants.py value.
@@ -31,9 +32,11 @@ NO_BUY_LINE = "📋 No Watchlist buy now."
 RELEASE_POINTER = " To free that room, use “Not buying these today?” above."
 COOLED_PREFIX = "📋 Ready in today's scan, not a buy now: "
 EMAILED_TAG = "📧 Emailed today"
-NOT_SIZED_FAILED = "Not sized: sizing couldn't run."
-NOT_SIZED_NO_PRICE = "Not sized: no usable price or stop."
-NOT_SIZED_GENERIC = "Not sized today."
+# The no-size reasons moved to `watchlist_card_call` (the one decision a Watchlist card states, shared
+# with the morning email's card); re-exported here unchanged.
+NOT_SIZED_FAILED = watchlist_card_call.NOT_SIZED_FAILED
+NOT_SIZED_NO_PRICE = watchlist_card_call.NOT_SIZED_NO_PRICE
+NOT_SIZED_GENERIC = watchlist_card_call.NOT_SIZED_GENERIC
 
 _CLOSED_FALLBACK = "📋 No Watchlist buy now: the market is closed."
 _STATES = (watchlist_lane.STATE_OK, watchlist_lane.STATE_NOT_YET, watchlist_lane.STATE_UNREAD,
@@ -113,18 +116,17 @@ def _card_view(card, called, mask, day=None) -> "dict | None":
            "entry_lo": card.get("entry_lo"), "entry_hi": card.get("entry_hi"),
            "stop": card.get("stop"),
            "shares": None, "size_text": None, "no_size_reason": None, "notes": []}
+    # The decision (a buy only with an order line, else why not) is `watchlist_card_call`'s: the
+    # morning email's Watchlist card reads the same function, so the two print the same line.
+    d = watchlist_card_call.decide(card, called=called)
+    out["kind"], out["badge"] = d["kind"], d["badge"]
     sz = card.get("sizing") if "sizing" in card else None
-    shares = _num(sz.get("shares")) if isinstance(sz, dict) else None
-    reserved = hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED)
-    if card.get("sizing_failed") is True or "sizing" not in card or not isinstance(sz, dict):
-        out["no_size_reason"] = NOT_SIZED_FAILED
-    elif not sz:
-        out["no_size_reason"] = NOT_SIZED_NO_PRICE
-    elif shares is not None and shares > 0:
+    if d["kind"] == watchlist_card_call.KIND_BUY:
+        shares = _num(sz.get("shares"))
         text = _size_text(card, sz, shares, mask, day)
         if text is None:
-            # sized, but no honest order line (band or price missing / disagreeing): no band is
-            # shown without its size, so the card states no size and no budget note beside it
+            out["kind"], out["badge"] = (watchlist_card_call.KIND_NO_DECISION,
+                                         watchlist_card_call.BADGE_NO_DECISION)
             out["no_size_reason"] = NOT_SIZED_NO_PRICE
         else:
             out["shares"] = int(shares) if shares == int(shares) else shares
@@ -133,13 +135,7 @@ def _card_view(card, called, mask, day=None) -> "dict | None":
             if note and not (emailed and sz.get("budget_reserved")):
                 out["notes"].append(note)
     else:
-        note = budget_view.card_note(sz, "lane", called)
-        if isinstance(note, str) and note.strip() and note != reserved:
-            out["no_size_reason"] = note
-        else:
-            phrase = budget_view.unsized_reason(sz, called)
-            out["no_size_reason"] = (NOT_SIZED_GENERIC if phrase == "no size"
-                                     else f"Not sized: {phrase}.")
+        out["no_size_reason"] = d["line"]
     out["notes"].extend(_unchecked_notes(card))
     return out
 
@@ -253,7 +249,9 @@ def view(grow, *, allocs=None, held=None, sold=None, phase=None, called=False,
     print order], "cards": [card view, ...] in lane order}. A card view has "ticker", "call"
     ("BUY"), "emailed", "tag" (EMAILED_TAG or None), "tier_name", the card's own "score" / "rr" /
     "price" / "entry_lo" / "entry_hi" / "stop", "shares", "notes" and exactly one of "size_text"
-    (the budgeted size) and "no_size_reason" (why the buy call has no size).
+    (the budgeted size) and "no_size_reason" (why the buy call has no size), plus the decision the
+    card states (`watchlist_card_call.decide`: "kind" and "badge", additive; a card with no size
+    is "not a buy today" or "no decision", though its lane call stays "BUY").
 
     `allocs` / `held` / `sold`: today's allocations and the held / sold-today ticker sets, for the
     emailed-names clause of the day-state lines (`watchlist_lane.emailed_open`; unread = no

@@ -22,7 +22,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer import broker_frame, budget_room, cash_as_of, grow_rr_note, hold_reasons, leverage_limits
 from stock_analyzer import debrief_standing as _ds
-from stock_analyzer import morning_email, pick_order
+from stock_analyzer import morning_email, pick_order, watchlist_card_call
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
 from stock_analyzer.score_text import composite_score_text
@@ -1075,6 +1075,7 @@ def render_daily_action_email(
     scan_reach_line: "str | None" = None,
     movers_line: "str | None" = None,
     exit_note: "str | None" = None,
+    slot_time: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1106,7 +1107,9 @@ def render_daily_action_email(
     `subject_line` / `preview_text` (`morning_email.subject` / `.preview`): the subject
     when given (else the legacy subject) and the hidden inbox preview. `new_tags`
     {TICKER: "NEW SINCE 9:45 AM"} tags the pick and the cards a later-slot re-send adds;
-    `list_label` words the budget banner ("this email" from the cron).
+    `list_label` words the budget banner ("this email" from the cron). `slot_time` (the run's ET
+    clock, "9:45 AM", `budget_room.clock_et`) dates the "NOT A BUY AT 9:45 AM" header of a Watchlist
+    card that is not a sized buy (EmailUnsizedReadyOpenNow); None reads "NOT A BUY TODAY".
 
     `exit_alerts` are rows from exit_signals (EXIT or TRIM tier only).
     `top_pick` is the highest-composite go-verdict pick, or None on a Watchlist-only day
@@ -1334,16 +1337,19 @@ def render_daily_action_email(
     if watchlist_state is not None:
         _tags_up = {str(k).strip().upper(): v for k, v in (new_tags or {}).items()}
         if _wl_entries:
+            # Neutral label (owner 2026-12-29, EmailUnsizedReadyOpenNow): each card states its own
+            # decision (a buy with its order line, "not a buy today", "no decision"), so the block
+            # never says "ready to enter" above a card that isn't one. 🏠 Home's own label.
             watchlist_html += (
-                '<div style="font-family:Arial,Helvetica,sans-serif;color:#22c55e;font-size:12px;'
+                '<div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:12px;'
                 'font-weight:700;letter-spacing:.4px;margin:18px 0 8px 0;'
                 'border-top:1px solid #292524;padding-top:12px">'
-                f'📋 WATCHLIST · NEWLY READY TO ENTER ({len(_wl_entries)})</div>')
+                f'📋 FROM YOUR WATCHLIST ({len(_wl_entries)})</div>')
             watchlist_html += "".join(
                 _watchlist_card_html(
                     e, budget, wash_notes,
                     new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()),
-                    built_at=built_at)
+                    built_at=built_at, slot_time=slot_time)
                 for e in _wl_entries)
         _sr = morning_email.still_ready_parts(still_ready)
         if _sr is not None:
@@ -1444,7 +1450,7 @@ def render_daily_action_email(
     _preheader_html = (
         '<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">'
         f'{_html.escape(str(preview_text))}</div>' if preview_text else '')
-    _title_tail = "today's buys in one email" if watchlist_state is not None else "one decisive call"
+    _title_tail = "today's calls in one email" if watchlist_state is not None else "one decisive call"
     body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         {_preheader_html}<div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
@@ -1730,11 +1736,60 @@ def _watchlist_degraded_html(gate_degraded: bool, fit_read: bool, beta_read: boo
     return degraded_html
 
 
+_NON_BUY_ACCENT = {"amber": "#f59e0b", "grey": "#9ca3af"}
+
+
+def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time) -> str:
+    """The Watchlist card of a name that is not a sized buy (EmailUnsizedReadyOpenNow): a header that
+    states the decision, the one decision line, the Grow Today pointer and an allowlist (R:R and its
+    target note, "Not checked", the wash note, the chart-only deterioration caption). Everything
+    else the buy card prints (the advisor summary, order line, risk, economics, capital basis, News
+    checked, the deferral line, the deterioration warning) is a buy's and never prints here."""
+    ticker = _html.escape(str(e.get("ticker") or ""))
+    score = e.get("score")
+    accent = _NON_BUY_ACCENT.get(call["tone"], "#9ca3af")
+    label = str(call["badge"]).upper()                       # "NO DECISION"
+    if call["kind"] == watchlist_card_call.KIND_NOT_TODAY:
+        # the badge is "Not a buy today"; the header dates it ("NOT A BUY AT 9:45 AM"): the call is
+        # a snapshot of this run, and Home states the live one
+        _clock = slot_time.strip() if isinstance(slot_time, str) else ""
+        label = f"NOT A BUY AT {_html.escape(_clock)}" if _clock else "NOT A BUY TODAY"
+    rr = e.get("rr")
+    rr_str = f"R:R {float(rr):.1f}:1" if rr is not None else ""
+    _rr_note = e.get("rr_target_note")
+    rr_note = _rr_note if isinstance(_rr_note, str) and _rr_note else ""
+    _unch = e.get("entry_unchecked")
+    unch_txt = "; ".join(
+        str(u.get("why")) for u in ([] if _unch is None else _unch)
+        if isinstance(u, dict) and u.get("why"))
+    _chart = e.get("deterioration_chart_only")
+    chart = _chart if isinstance(_chart, str) and _chart.strip() else ""
+    _new_tag_html = (
+        '<span style="color:#38bdf8;font-weight:700">&nbsp;·&nbsp;'
+        f'{_html.escape(str(new_tag))}</span>' if new_tag else '')
+    return f"""
+        <div style="border-left:4px solid {accent};background:#1c1917;border-radius:0 6px 6px 0;
+                    padding:12px 16px;margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif">
+          <div style="color:{accent};font-weight:700;font-size:13px;letter-spacing:.3px">
+            {label} &nbsp;·&nbsp; <span style="color:#e5e7eb">{ticker}</span>
+            {(f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {composite_score_text(score)}/100</span>' if score is not None else '') + _new_tag_html}
+          </div>
+          <div style="color:#f1f5f9;font-size:13px;margin-top:6px">📐 {_html.escape(str(call["line"]))}</div>
+          <div style="color:#9ca3af;font-size:12px;margin-top:4px">{_html.escape(morning_email._GROW_STATES_CALL)}</div>
+          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{rr_str}</div>' if rr_str else ''}
+          {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
+          {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
+          {_wash_note_html(wash_notes, e.get("ticker"))}
+          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(chart)}</div>' if chart else ''}
+        </div>"""
+
+
 def _watchlist_card_html(e: dict, budget: "dict | None" = None,
                          wash_notes: "dict[str, str] | None" = None,
                          new_tag: "str | None" = None,
-                         built_at: "str | None" = None) -> str:
-    """One Watchlist "Ready to Enter" card, as the one morning email (and, byte-for-byte,
+                         built_at: "str | None" = None,
+                         slot_time: "str | None" = None) -> str:
+    """One Watchlist card, as the one morning email (and, byte-for-byte,
     the standalone `render_watchlist_entries_email`) shows it. `e` is a card from
     `headless_alert_engine.compute_watchlist_entries`. `new_tag` (1c: "NEW SINCE 9:45 AM")
     renders after the composite, escaped. `render_watchlist_entries_email` still calls
@@ -1745,9 +1800,18 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
     PickZoneGuardEmailOnly follow-on (owner Q6, 2026-12-28): a sized card states ONE dated
     "→ Buy today (...): ~N shares between $lo and $hi (...) · stop $S" line from `pick_order`
     (the same helper as the top pick's card), built from the entry's own sizing; the card then
-    prints no separate entry band, stop or size line. With no honest order line (no shares, or
-    the sizing's price outside its band) it prints no band and no stop; its hold notes stay.
+    prints no separate entry band, stop or size line.
+    EmailUnsizedReadyOpenNow (owner 2026-12-29): the card is a buy ONLY when `watchlist_card_call.decide`
+    finds an order line. Any other card is "NOT A BUY AT {slot_time}" (amber; "NOT A BUY TODAY" with no
+    clock) or "NO DECISION" (grey), with ONE decision line (🏠 Home's own text for the same sizing), the
+    pointer to 🏠 Grow Today and only R:R, "Not checked", the wash note and the chart-only caption: never
+    the advisor summary ("open the position today"), the order, risk / economics, News checked or the
+    deferral line (`_watchlist_non_buy_html`). `slot_time` is the run's ET clock ("9:45 AM",
+    `budget_room.clock_et`); render-only, the decision itself reads no clock.
     `built_at` dates the line (`pick_order.day_of`); None leaves the date out."""
+    _call = watchlist_card_call.decide(e, called=watchlist_card_call.is_called(budget))
+    if _call["kind"] != watchlist_card_call.KIND_BUY:
+        return _watchlist_non_buy_html(e, _call, wash_notes, new_tag, slot_time)
     ticker  = _html.escape(str(e.get("ticker") or ""))
     score   = e.get("score")
     rr      = e.get("rr")

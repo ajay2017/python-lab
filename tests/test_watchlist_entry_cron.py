@@ -165,6 +165,14 @@ def _enter_card(ticker):
             "summary": f"{ticker} summary"}
 
 
+def _sized_enter_card(ticker):
+    """`_enter_card` with a sized buy (the band brackets 400 / 4 = 100): its email card has an order
+    line, so it prints as a buy. An unsized card is "not a buy" (EmailUnsizedReadyOpenNow)."""
+    return {**_enter_card(ticker),
+            "sizing": {"shares": 4, "total_cost": 400.0, "entry_lo": 95.0, "entry_hi": 105.0,
+                       "stop": 90.0, "port_pct": 4.0, "portfolio_value": 10000.0}}
+
+
 # ═════════════ 1. tone_available pinned on a real compute_morning_picks ══════
 def _morning(indices=None, indices_exc=None, macro=None, macro_exc=None,
              brief_exc=None):
@@ -510,7 +518,7 @@ def test_footer_lines_per_path():
 
 def test_email_renders_footer_escaped_and_the_held_yesterday_note():
     from stock_analyzer.notify import render_watchlist_entries_email
-    entry = {**_enter_card("AAA"), "held_yesterday": "market <risk-off>"}
+    entry = {**_sized_enter_card("AAA"), "held_yesterday": "market <risk-off>"}
     run = {"tone_state": {"tone": "flat", "sp500_pct": -0.2, "available": True,
                           "as_of": READ_AT}, "macro_available": False}
     _s, html = render_watchlist_entries_email([entry], built_at="2026-09-10T09:45:00",
@@ -522,6 +530,12 @@ def test_email_renders_footer_escaped_and_the_held_yesterday_note():
     assert "(deferred yesterday — market &lt;risk-off&gt;)" in html
     assert "market <risk-off>" not in html
     assert "**" not in html
+    # EmailUnsizedReadyOpenNow: the same name with no order line is not a buy, and a card that is
+    # not a buy does not print the buy's "deferred yesterday" line at all
+    _s, unsized = render_watchlist_entries_email(
+        [{**_enter_card("AAA"), "held_yesterday": "market <risk-off>"}],
+        built_at="2026-09-10T09:45:00", entry_run=run)
+    assert "deferred yesterday" not in unsized and "READY TO ENTER" not in unsized
     # an old caller (no entry_run) says nothing about tone and adds no note
     _s, plain = render_watchlist_entries_email([_enter_card("AAA")], built_at="x")
     assert "Market tone" not in plain and "deferred yesterday" not in plain

@@ -1964,6 +1964,10 @@ _GATE_FILES = {
     # Watchlist lane called for each Enter Now capture, and the next-day diff that decides whether a
     # name is newly Ready (sized) or Still Ready (unsized); a wrong tag re-announces or drops a buy.
     "stock_analyzer/watchlist_lane_call.py",
+    # EmailUnsizedReadyOpenNow (2026-12-29): the one call on a Watchlist card for Home's lane card and
+    # the morning email card (a buy only with an order line); a wrong kind tells the owner to buy a name
+    # with no size, or hides a sized buy.
+    "stock_analyzer/watchlist_card_call.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

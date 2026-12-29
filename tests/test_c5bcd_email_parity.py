@@ -32,7 +32,7 @@ from tests.test_one_morning_email_render import ENT, ENT2, OTHER, PICK, T, _dail
 
 Q_D_ONE = "A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
 Q_D_EACH = "Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
-RECHECK = ("🏠 Grow Today re-checks each 📋 Watchlist buy in this email when you open it and states "
+RECHECK = ("🏠 Grow Today re-checks each 📋 Watchlist name in this email when you open it and states "
            "today's call on it, or that it can't decide.")
 RECHECK_HTML = RECHECK.replace("'", "&#x27;")
 GONE = ("Check price is still in the entry zone", "intraday moves can leave it", "Advisory only",
@@ -170,7 +170,11 @@ def test_scan_email_list_handed_to_the_budget_and_subject_follow_homes_lane_orde
             wle_extra={"asset_types": {"ETFX": "etf"}})
     assert r.labels == ["morning-action"]
     order = ["TOP", "MID", "LOW", "ETFX"]                # score desc, the ETF last
-    assert r.subject == "DRISHTA · Buy AAA, TOP, MID, LOW +1 more"
+    # the budget sizes the five names composite-first (ETFX, AAA, TOP, MID), so LOW, the last, has no
+    # room left: its card says "not a buy", and the subject groups it after the buys, cut by the cap
+    # (EmailUnsizedReadyOpenNow Q2 = A'); the buys keep Home's lane order, the ETF last
+    assert r.subject == "DRISHTA · Buy AAA, TOP, MID, ETFX +1 more"
+    assert "NOT A BUY" in r.html.split('<span style="color:#e5e7eb">LOW</span>')[0][-200:]
     idx = [r.html.index(f'<span style="color:#e5e7eb">{t}</span>') for t in order]   # each card header
     assert idx == sorted(idx)
     (_t, _bi, emailed, _o), = r.budget_calls
@@ -345,10 +349,10 @@ def test_the_recheck_line_appears_exactly_once_iff_watchlist_cards_are_shown():
     assert lay["one_email"].count(RECHECK_HTML) == 1
     assert lay["watchlist_only"].count(RECHECK_HTML) == 1
     for name in ("legacy", "pick_only", "render_crashed"):
-        assert "re-checks each 📋 Watchlist buy" not in lay[name], name
+        assert "re-checks each 📋 Watchlist name" not in lay[name], name
     # Still Ready names alone are not cards
     only_sr = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}])[1]
-    assert "re-checks each 📋 Watchlist buy" not in only_sr
+    assert "re-checks each 📋 Watchlist name" not in only_sr
     assert me.WATCHLIST_RECHECK_LINE == RECHECK
 
 

@@ -224,7 +224,7 @@ class Run:
 def test_pick_only_sends_exactly_one_email(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA")])
     assert r.labels == ["morning-action"] and r.rc == 0
-    assert "TOP SCAN PICK" in r.html and "WATCHLIST · NEWLY READY" not in r.html
+    assert "TOP SCAN PICK" in r.html and "FROM YOUR WATCHLIST" not in r.html
     assert r.subject == "DRISHTA · Buy AAA"
 
 
@@ -232,14 +232,14 @@ def test_watchlist_only_sends_exactly_one_email(monkeypatch):
     r = Run(monkeypatch, [], [_entry("HUBB"), _entry("ROK")])
     assert r.labels == ["morning-action"] and r.rc == 0
     assert "TOP SCAN PICK" not in r.html
-    assert "📋 WATCHLIST · NEWLY READY TO ENTER (2)" in r.html
+    assert "📋 FROM YOUR WATCHLIST (2)" in r.html
     assert r.subject == "DRISHTA · Buy HUBB, ROK"
 
 
 def test_pick_and_watchlist_send_exactly_one_email_with_both(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA"), _pick("BBB", 72.0)], [_entry("HUBB")])
     assert r.labels == ["morning-action"]
-    assert "TOP SCAN PICK" in r.html and "WATCHLIST · NEWLY READY TO ENTER (1)" in r.html
+    assert "TOP SCAN PICK" in r.html and "FROM YOUR WATCHLIST (1)" in r.html
     assert "OTHER BUYS TODAY" in r.html and "OTHER SETUPS" not in r.html and "BBB" in r.html
     assert r.subject == "DRISHTA · Buy AAA, HUBB"
 
@@ -384,7 +384,7 @@ def test_compute_crash_with_a_pick_sends_the_email_with_the_box_and_still_fails_
     r = Run(monkeypatch, [_pick("AAA")], [_entry("HUBB")], wl_raises=True)
     assert r.labels == ["morning-action"]
     assert _esc(BOX) in r.html and _esc(FAILED_BODY) in r.html
-    assert "WATCHLIST · NEWLY READY" not in r.html
+    assert "FROM YOUR WATCHLIST" not in r.html
     assert r.subject == "DRISHTA · Buy AAA · Watchlist not checked"
     assert r.rc == 1 and "watchlist_entries_crashed" in cr._LAST_LANE_FAILURE_DETAIL
 
@@ -471,7 +471,7 @@ def test_a_render_crash_in_the_lane_section_sends_the_pick_alone_and_fails_the_l
     # E: its own state -- "couldn't be shown", the dropped names, the budget clause
     assert _esc(SHOWN_BOX) in r.html and _esc(RENDER_BODY) in r.html
     assert _esc(BOX) not in r.html and _esc(FAILED_BODY) not in r.html
-    assert "WATCHLIST · NEWLY READY" not in r.html and "TOP SCAN PICK" in r.html
+    assert "FROM YOUR WATCHLIST" not in r.html and "TOP SCAN PICK" in r.html
     assert r.subject == "DRISHTA · Buy AAA · Watchlist not shown"
     assert r.renders[-1]["watchlist_state"] == "render_crashed"
     assert r.renders[-1]["preview_text"].startswith(

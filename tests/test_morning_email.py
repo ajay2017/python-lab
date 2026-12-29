@@ -545,3 +545,113 @@ def test_preview_not_shown_state_leads_with_not_shown_and_the_default_with_not_c
     (None, False), ("x", False), ({"entries": []}, True)])
 def test_watchlist_state_never_returns_render_crashed(payload, crashed):
     assert me.watchlist_state(payload, crashed) != "render_crashed"
+
+
+# ── EmailUnsizedReadyOpenNow Q2 = A': the subject / preview follow each Watchlist card ───────────
+
+from stock_analyzer import watchlist_card_call as _wcc  # noqa: E402
+
+_NB, _ND = _wcc.KIND_NOT_TODAY, _wcc.KIND_NO_DECISION
+
+
+def _ksubj(sells=(), buys=(), kinds=None, *, sizes=False, unchecked=False, new=(), watch=()):
+    return me.subject(list(sells), list(buys), sizes_shown=sizes, watchlist_unchecked=unchecked,
+                      new_names=list(new), watch_tickers=list(watch), kinds=kinds)
+
+
+def test_t14_a_sized_pick_and_an_unsized_card_read_buy_then_not_buying():
+    assert _ksubj([], ["LIN", "XYZ"], {"XYZ": _NB}, sizes=True) == "DRISHTA · Buy LIN · Not buying XYZ"
+
+
+def test_t14_a_no_decision_name_never_reads_not_buying():
+    s = _ksubj([], ["LIN", "XYZ", "ABC"], {"XYZ": _ND, "ABC": _NB}, sizes=True)
+    assert s == "DRISHTA · Buy LIN · Not buying ABC · No decision on XYZ"
+
+
+def test_t14_an_all_non_buy_email_still_has_a_subject_and_no_sizes_suffix():
+    assert _ksubj([], ["LIN", "XYZ"], {"LIN": _NB, "XYZ": _ND}) == (
+        "DRISHTA · Not buying LIN · No decision on XYZ")
+
+
+def test_t14_no_sizes_reads_over_the_buy_group_only():
+    # the top pick stays in "Buy": no size on it keeps the suffix, even beside a non-buy card
+    assert _ksubj([], ["TOP", "XYZ"], {"XYZ": _NB}) == "DRISHTA · Buy TOP · Not buying XYZ · no sizes"
+    # a sized Watchlist buy beside a non-buy card: no suffix
+    assert _ksubj([], ["LIN", "XYZ"], {"LIN": _wcc.KIND_BUY, "XYZ": _NB}, sizes=True) == (
+        "DRISHTA · Buy LIN · Not buying XYZ")
+
+
+def test_t14_the_four_name_cap_counts_every_group_and_ends_plus_n_more():
+    s = _ksubj(["KO"], ["A", "B", "C", "D"], {"C": _NB, "D": _ND}, sizes=True)
+    assert s == "DRISHTA · Sell KO · Buy A, B · Not buying C +1 more"
+    s = _ksubj([], ["A", "B", "C", "D", "E"], {"B": _NB, "C": _NB, "D": _ND, "E": _ND}, sizes=True)
+    assert s == "DRISHTA · Buy A · Not buying B, C · No decision on D +1 more"
+
+
+def test_t14_names_the_kinds_do_not_list_stay_in_buy_and_odd_kinds_change_nothing():
+    base = _ksubj([], ["LIN", "XYZ"], None, sizes=True)
+    for kinds in (None, {}, "x", [], {"OTHER": _NB}, {"XYZ": "buy"}, {"XYZ": "garbage"}, {"": _NB}):
+        assert _ksubj([], ["LIN", "XYZ"], kinds, sizes=True) == base == "DRISHTA · Buy LIN, XYZ"
+
+
+def test_t14_kind_lookup_is_case_and_space_insensitive():
+    assert _ksubj([], ["lin", "xyz"], {" XYZ ": _NB}, sizes=True) == "DRISHTA · Buy lin · Not buying xyz"
+
+
+def test_t14_the_other_suffixes_keep_their_order_after_the_split():
+    s = _ksubj([], ["LIN", "XYZ"], {"XYZ": _NB}, unchecked=True, new=["XYZ"])
+    assert s == "DRISHTA · Buy LIN · Not buying XYZ · no sizes · Watchlist not checked · new: XYZ"
+
+
+def test_t14_a_watch_name_keeps_its_place_before_the_buys():
+    s = _ksubj(["KO"], ["LIN", "XYZ"], {"XYZ": _NB}, sizes=True, watch=["DELL"])
+    assert s == "DRISHTA · Sell KO · Watch DELL · Buy LIN · Not buying XYZ"
+
+
+def test_t14_without_kinds_the_subject_is_byte_identical_to_head():
+    for sells, buys, sizes, unchecked, new in (
+            ([], ["LIN"], True, False, []), (["KO"], ["LIN", "HUBB", "ROK"], False, True, ["ROK"]),
+            ([], [], False, False, []), (["A", "B"], ["C", "D", "E"], True, False, ["C", "D", "E"])):
+        a = me.subject(sells, buys, sizes_shown=sizes, watchlist_unchecked=unchecked, new_names=new)
+        b = me.subject(sells, buys, sizes_shown=sizes, watchlist_unchecked=unchecked, new_names=new,
+                       kinds=None)
+        assert a == b
+
+
+def test_t14_the_preview_says_not_a_buy_or_no_decision_instead_of_no_size():
+    p = me.preview([], [("LIN", 9, 1593.0), ("XYZ", None, None), ("ABC", None, None),
+                        ("TOP", None, None)], watchlist_unchecked=False, new_since_at=None,
+                   new_names=[], kinds={"XYZ": _NB, "ABC": _ND})
+    assert p == "LIN 9 sh (~$1,593) · XYZ (not a buy) · ABC (no decision) · TOP (no size)"
+    assert me.preview([], [("XYZ", None, None)], watchlist_unchecked=False, new_since_at=None,
+                      new_names=[]) == "XYZ (no size)"
+
+
+def test_t14_a_name_with_a_size_never_reads_not_a_buy_in_the_preview():
+    p = me.preview([], [("XYZ", 3, 300.0)], watchlist_unchecked=False, new_since_at=None,
+                   new_names=[], kinds={"XYZ": _NB})
+    assert p == "XYZ 3 sh (~$300)"
+
+
+def test_t15_buy_names_new_since_and_fingerprint_do_not_read_the_kinds():
+    # the send decision, the NEW SINCE tag and the dedup key are fed by the names alone: a non-buy
+    # Watchlist name still counts as a name (the email still goes out for it)
+    entries = [{"ticker": "XYZ"}, {"ticker": "LIN"}]
+    names = me.buy_names({"ticker": "TOP"}, entries)
+    assert names == ["TOP", "XYZ", "LIN"]
+    sent = me.encode_sent(["TOP"], "9:45 AM")
+    assert me.new_since({"last_emailed_date": "2026-12-29", "last_fingerprint": sent},
+                        "2026-12-29", names) == ("9:45 AM", ["XYZ", "LIN"])
+    fp = me.fingerprint({"ticker": "TOP", "composite_score": 70.0}, [], False, new_ready=["LIN", "XYZ"])
+    assert fp != me.fingerprint({"ticker": "TOP", "composite_score": 70.0}, [], False, new_ready=["LIN"])
+
+
+def test_t15_the_10_45_slot_resends_when_a_newly_ready_non_buy_name_appears():
+    """F7, pinned as the chosen behaviour: a newly Ready name changes the fingerprint whether its
+    card is a buy or not, so the EDT 10:45 slot re-sends the whole email to say "not a buy"
+    (MorningEmailShrinkResend: 're-send only on an added name' reads 'an added Ready name')."""
+    top = {"ticker": "TOP", "composite_score": 70.0}
+    at_0945 = me.fingerprint(top, [], False, new_ready=["AAA"])
+    at_1045 = me.fingerprint(top, [], False, new_ready=["AAA", "BBB"])
+    assert at_0945 != at_1045
+    assert me.fingerprint(top, [], False, new_ready=["AAA"]) == at_0945      # same set: no re-send
