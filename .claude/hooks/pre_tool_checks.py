@@ -1976,6 +1976,10 @@ _GATE_FILES = {
     # size for (the top pick, the OTHER picks, Still Ready), the subject groups and the firm-cap send
     # gate; a wrong call says buy on a held day, or skips an email that holds a buy or an exit.
     "stock_analyzer/email_day_call.py",
+    # D1 own-chart hold (2026-12-29; DeteriorationLineInforms / FallingNameEnterNow, G-42 / G-42g once
+    # wired): holds a new buy while the name's own chart reads EXIT and states the price it clears at;
+    # a wrong read buys a falling name or holds a clean one.
+    "stock_analyzer/own_chart_hold.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

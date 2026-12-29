@@ -746,6 +746,10 @@ DETERIORATION_TRIM_SUGGESTED_PCT = 25.0 # suggested reduction % shown in the idi
 SELL_SIGNAL_TRIM_PCT           = 25.0 # % of the position trimmed by a composite Sell signal (30 <= score < COMPOSITE_HOLD; a Strong Sell inside the earnings window is sold in full instead, a Sell inside it trims EARNINGS_WEAK_TRIM_PCT) — a sized, netted trim, the same convention as DETERIORATION_TRIM_SUGGESTED_PCT (owner 2026-12-22, SellSignalEitherOr Q2)
 REL_STRENGTH_LOOKBACK_DAYS     = 20     # relative-strength-vs-SPY lookback (negative RS = idiosyncratic weakness)
 DETERIORATION_PEAK_FALLBACK_BARS = 63   # peak-window lookback (~3mo) used ONLY when age_days is None (no trade journal / age genuinely unknown) — a KNOWN age of 0 (same-day buy) uses the 2-bar minimum instead, never this fallback (see exit_advisor._peak_window_bars)
+# Own-chart BUY hold tier (owner D1 2026-12-28, G-42 / G-42g): a NEW entry is held while the name's own chart
+# reads this tier with no benchmark (stock_analyzer/own_chart_hold.py). Supported values: "EXIT" (live) and None
+# (retired by an owner-approved retire read: no hold, no note). WATCH / TRIM are never held (D2).
+ENTRY_DETERIORATION_HOLD_TIER = "EXIT"
 MATERIAL_ADD_RESET_THRESHOLD   = 25.0   # a non-initial lot ≥ this % of the position re-anchors the deterioration PEAK window to "since the add" (averaging-down guard; cost basis stays blended — see exit_advisor.material_add_window_days)
 
 # 🛡️ Risk-off protective de-risk (exit-discipline Phase 2).

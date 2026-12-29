@@ -6,6 +6,8 @@
 
 **Population event 2026-11-26 (beta gate C2 `4bdb27a0` + C3 `5dbbb810`; criteria unchanged, precedent D10):** from these deploys 🏠 Grow Today / the 09:45 and 11:30 emails no longer issue a `new_pick` for a high-beta name on a high-beta book (G-06, ledgered lane `new_pick` / `add_winner`) or one whose beta couldn't be checked (no row), and no app `new_pick` row is written from a scan that isn't today's post-open scan (pre-09:45 visits used to log stale-priced picks that won the first-writer upsert). Calls before and after this date come from different populations; split a readout at 2026-11-26 if a difference appears. C4 (11:30 email skips a pick below its stop) shifts the intraday population the same way once shipped.
 
+**D1 population note (2026-12-29, `docs/plans/falling-name-hold.md`):** from the D1 ship date (the falling-name hold, G-42 / G-42g, once C2 + C3 are live) a not-held name whose own chart reads EXIT is no longer a 🏠 Grow Today new pick (the Grow hold pops it from the G-32 shadow source), so this plan's G-32 shadow new_pick rows loses those names. The read reports, beside its pre-registered verdict and never replacing it, the same verdict on rows before the D1 ship date only. Removing EXIT-chart names from a clear cell biases a hold's retire read toward KEEP if those names do worse.
+
 **Status:** **SHADOW READ 2026-12-17: NOT ENOUGH DATA; readout re-gated (owner 2026-12-17).** `g32_shadow` holds 20 rows (owner SQL `docs/sql/readonly-ledger-g32-look-2026-12.sql`, count 20), 2026-11-02 → 11-23, then none: Grow Today has made no picks since the beta gate and the S&P 500 trend hold. Of those rows:
 - adds 6, all R:R ≥ 2 (2.85–4.47);
 - new picks 12, only GD (2.99) at or above 2, the other 11 below (REGN ×6 at about 1.0);
