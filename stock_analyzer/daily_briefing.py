@@ -49,6 +49,7 @@ from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     SECTOR_CEILING,
     UNCLASSIFIED_SECTOR,
+    MARKET_TONE_BULL_PCT,
     MACRO_IMMINENT_DAYS,
     EARNINGS_IMMINENT_DAYS,
     EARNINGS_CRITICAL_DAYS,
@@ -2552,7 +2553,12 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # `etf_candidates` is falsy (None/[]): etf_screened_out stays [] and
     # new_picks is untouched, so every pre-Phase-2b caller is byte-identical.
     etf_screened_out: list[dict] = []
+    # EtfBuyBarSplit C4 (G-41): the up-day SHADOW count. None = the ETF lane did not run (the key
+    # is then ABSENT from the returned dict, so a ledger writer can tell "lane didn't run" from
+    # "ran, nothing held back"); a list once it ran. Never read by any decision below.
+    etf_up_day_shadow: "list[dict] | None" = None
     if etf_candidates:
+        etf_up_day_shadow = []
         _etf_eligible: list[dict] = []
         # Case-insensitive on BOTH sides -- _act_blocked/sold_today are
         # expected to already be uppercase from their real producers
@@ -2616,6 +2622,28 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 continue
 
             _ebundle = _ec.get("bundle")
+            # G-41 shadow (EtfBuyBarSplit C4): on a non-bull day (only flat reaches here) count the
+            # fund that cleared every other fund leg and was held back ONLY by the up-day rule.
+            # Measure-only: it never touches new_picks / etf_screened_out, and a failure here
+            # skips the shadow item, never the live lane.
+            if tone != "bull":
+                try:
+                    _sh_ok, _sh_why = etf_candidates_mod.etf_newpick_eligible(_ebundle, "bull")
+                    if _sh_ok and not etf_candidates_mod.etf_macro_block_reason(
+                            _macro_blocked_sectors, _macro_block_reasons):
+                        etf_up_day_shadow.append({
+                            "ticker":          _et,
+                            "group":           _ec.get("group"),
+                            "gate_id":         "G-41",
+                            "composite_score": _ebundle.get("etf_total"),
+                            "price":           _f(_ebundle.get("current_price")),
+                            "gate_value":      sp500_pct,
+                            "gate_threshold":  MARKET_TONE_BULL_PCT,
+                            "counterfactual":  True,
+                            "reason":          "only the up-day rule held it",
+                        })
+                except Exception:
+                    pass
             _eligible, _why = etf_candidates_mod.etf_newpick_eligible(_ebundle, tone)
             if not _eligible:
                 # Suppress the trivial "bull days only" noise on every
@@ -2624,7 +2652,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 # useless reason into the UI daily. Other reasons (macro/AUM/
                 # composite/staleness) still surface, but only on a bull day
                 # (the only tone this feature ever actually fires in).
-                if tone == "bull" and _why != "bull days only":
+                if tone == "bull" and _why != etf_candidates_mod.REASON_BULL_DAYS_ONLY:
                     etf_screened_out.append({
                         "ticker": _et,
                         "group":  _ec.get("group"),
@@ -3512,6 +3540,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         "news_skipped":               news_skipped,
         "earnings_waiting":           earnings_waiting,
         "etf_screened_out":           etf_screened_out,
+        # G-41 shadow count: PRESENT only when the ETF lane ran (a list, [] = ran, nothing
+        # held back by the up-day rule alone); ABSENT otherwise, unlike etf_screened_out.
+        **({"etf_up_day_shadow": etf_up_day_shadow} if etf_up_day_shadow is not None else {}),
         # Beta-gate C2 (G-06 on Grow Today): always lists, never omitted.
         # beta-unknown ADDS ride entry_held_adds (check "beta_unknown").
         "beta_blocked_picks":         beta_blocked_picks,

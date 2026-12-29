@@ -55,4 +55,30 @@ GATE_IDS: dict[str, str] = {
     # B3 / entry timing C1 (2026-12): a not-held new entry outside Grow Today's lane, held while
     # its price is more than ENTRY_STRETCH_MAX_ATR (3.5) ATRs above its 20-day average.
     "G-40": "Price more than 3.5 ATRs above its 20-day average (completed bars) → Watchlist ENTER_NOW held",
+    # EtfBuyBarSplit C4 (2026-12-29, owner Q2): a SHADOW count, not a gate that holds a call by
+    # itself on a page. Never graded by alpha (see SHADOW_GATE_IDS).
+    "G-41": ("Fund up-day rule, SHADOW count only (EtfBuyBarSplit Q2): a registry fund that cleared "
+             "every other fund leg on a flat session; plus one per-session marker row; never "
+             "graded by alpha"),
 }
+
+# Gate ids whose rows are a measure-only SHADOW count (ledger lane "shadow"): no alpha grade, never
+# a held call, never a "held back" tag, never a gate card. The single source for every reader.
+SHADOW_GATE_IDS: frozenset = frozenset({"G-41"})
+
+# The ledger lane a shadow row is written under (gate_ledger._BUCKET_LANES).
+SHADOW_LANE = "shadow"
+
+
+def is_shadow_row(row) -> bool:
+    """True for a gate_suppressions row that is a shadow count (lane "shadow", or a shadow gate id).
+    Never raises; a non-mapping is not a shadow row. Every reader of the ledger that counts, grades
+    or tags rows skips these (EtfBuyBarSplit C4)."""
+    try:
+        lane = row.get("lane")
+        gid = row.get("gate_id")
+    except Exception:
+        return False
+    if isinstance(lane, str) and lane.strip().lower() == SHADOW_LANE:
+        return True
+    return isinstance(gid, str) and gid.strip() in SHADOW_GATE_IDS

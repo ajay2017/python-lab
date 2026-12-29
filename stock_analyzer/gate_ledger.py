@@ -36,7 +36,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from stock_analyzer.constants import ENTRY_STRETCH_MAX_ATR, MARKET_TONE_BEAR_PCT
+from stock_analyzer import gate_registry
+from stock_analyzer.constants import ENTRY_STRETCH_MAX_ATR, MARKET_TONE_BEAR_PCT, MARKET_TONE_BULL_PCT
 from stock_analyzer.market_time import ET
 from stock_analyzer.trade_entry_checks import session_hours
 
@@ -101,6 +102,11 @@ _BUCKET_LANES: dict[str, str] = {
     # `group_held_other` (overflow names) is deliberately NOT listed: not a would-have-been call.
     "group_held_picks":          "new_pick",
     "group_held_adds":           "add_winner",
+    # G-41 (EtfBuyBarSplit C4, 2026-12-29): the fund up-day rule's SHADOW count. Lane "shadow" is
+    # measure-only: never graded by alpha, never a held call (gate_registry.SHADOW_GATE_IDS).
+    # Written ONLY by the cron on a day with no entry hold (see build_suppression_rows), plus one
+    # `__MARKET__` marker row per such session whenever the bucket key is present.
+    "etf_up_day_shadow":         gate_registry.SHADOW_LANE,
 }
 
 # Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's beta holds
@@ -192,12 +198,19 @@ def build_suppression_rows(
 
     rows: list[dict] = []
 
+    # G-41 (EtfBuyBarSplit C4): the shadow lane is written by ONE writer (the cron, which runs
+    # every trading day without the app being opened) and only on a day with no entry hold at
+    # all (a trend / trend_unread day holds the fund anyway, so counting it would be noise).
+    _shadow_day = source == "cron" and grow.get("entry_hold") is None
+
     for bucket_name, lane in _BUCKET_LANES.items():
         bucket = grow.get(bucket_name)
         # Both None (key absent) and [] yield no rows; both are valid — the
         # caller's tests must reach each path to prove this is branched, not
         # collapsed.
         if not bucket:
+            continue
+        if lane == gate_registry.SHADOW_LANE and not _shadow_day:
             continue
         for item in bucket:
             gate_id = item.get("gate_id")
@@ -247,6 +260,30 @@ def build_suppression_rows(
                 "rec_date":         rec_date_str,
                 "source":           source,
             })
+
+    # G-41 per-session MARKER (owner 2026-12-29): one `__MARKET__` row whenever the fund lane ran
+    # on a cron bull / flat session with no entry hold, even with no fund held back. It lets the
+    # readout tell "a flat day with no fund" from "the cron didn't run", and gives the readout
+    # Grow's own 09:45 up-day read as the comparison day. Key PRESENT (even []) = the lane ran;
+    # key absent = it didn't, so no marker. The unique key (ticker, rec_date, gate_id, source)
+    # keeps it to one per session. A bear day returned above with G-23 only.
+    if _shadow_day and tone in ("bull", "flat") and "etf_up_day_shadow" in grow:
+        rows.append({
+            "ticker":          "__MARKET__",
+            "gate_id":         "G-41",
+            "lane":            gate_registry.SHADOW_LANE,
+            "counterfactual":  False,
+            "gate_value":      sp500_pct,
+            "gate_threshold":  MARKET_TONE_BULL_PCT,
+            "tone":            tone,
+            "composite_score": None,
+            "momentum_score":  None,
+            "sector":          None,
+            "price_at_suppress": None,
+            "reason":          None,
+            "rec_date":        rec_date_str,
+            "source":          source,
+        })
 
     return rows
 

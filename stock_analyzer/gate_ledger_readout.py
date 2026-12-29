@@ -65,6 +65,9 @@ STATUS_EXCLUDED_SOURCE_MISMATCH = "excluded_source_mismatch"
 STATUS_EXCLUDED_LOW_COMPOSITE = "excluded_low_composite"
 STATUS_EXCLUDED_NULL_COMPOSITE = "excluded_null_composite"
 STATUS_MARKET_WIDE = "market_wide"
+# EtfBuyBarSplit C4: a G-41 shadow-count row (a fund, or the per-session `__MARKET__` marker).
+# Never priced, never graded by alpha; read by stock_analyzer/etf_up_day_readout.py instead.
+STATUS_SHADOW = "shadow"
 
 _MARKET_TICKER = "__MARKET__"
 _G01 = "G-01"
@@ -146,6 +149,8 @@ def enrich_and_grade(
 
     Order of checks (each returns immediately on match — a row gets exactly
     one status):
+      0. Shadow count (`gate_registry.is_shadow_row`: lane "shadow" / G-41, fund
+         row or `__MARKET__` marker) → `shadow`. Never priced.
       1. Market-wide (`ticker == "__MARKET__"`, i.e. G-23) → `market_wide`.
          Never reaches `forward_alpha_at_horizon` — there is no instrument.
       2. Non-binding (`counterfactual is not True`) → `excluded_counterfactual_false`.
@@ -189,6 +194,13 @@ def enrich_and_grade(
         lane = r.get("lane")
         source = r.get("source")
         counterfactual = r.get("counterfactual")
+
+        # 0. A shadow-count row (G-41, lane "shadow") is a measurement of its own, never an
+        #    alpha call: tagged first (the marker's ticker is `__MARKET__` too) and never priced.
+        if gate_registry.is_shadow_row(r):
+            r["status"] = STATUS_SHADOW
+            out.append(r)
+            continue
 
         # 1. Market-wide — no per-ticker instrument to price, ever (§5a-3).
         if ticker == _MARKET_TICKER or gate_id == _G23:
@@ -405,6 +417,10 @@ def grade_by_gate(
     """
     out: "list[dict]" = []
     for gid in gate_ids:
+        # A shadow gate (G-41) is a count, not an alpha-graded restraint: no summary dict, so no
+        # card and no "building" band is ever drawn for it (EtfBuyBarSplit C4).
+        if gid in gate_registry.SHADOW_GATE_IDS:
+            continue
         gate_rows = [r for r in enriched if r.get("gate_id") == gid]
         gate_description = gate_registry.GATE_IDS.get(gid, "")
 

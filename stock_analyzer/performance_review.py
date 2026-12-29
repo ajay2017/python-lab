@@ -97,7 +97,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from stock_analyzer import gate_ledger_readout, r_multiple, rec_events_readout, ticker_history
+from stock_analyzer import gate_ledger_readout, gate_registry, r_multiple, rec_events_readout, ticker_history
 from stock_analyzer.account import money_weighted_return
 from stock_analyzer.benchmark_mirror import price_on_or_before
 from stock_analyzer.constants import ALERT_EOD_HOUR_ET, NYSE_HOLIDAYS
@@ -408,6 +408,10 @@ def _build_gates_section(
 
     windowed = []
     for r in gate_rows:
+        # A G-41 shadow-count row (EtfBuyBarSplit C4) is not a fired gate: kept out of this
+        # section so the "Gates Fired" list, its empty state and the CSV export stay calls only.
+        if gate_registry.is_shadow_row(r):
+            continue
         d = _to_date(r.get("rec_date"))
         if d is not None and period_start <= d <= period_end:
             windowed.append(r)

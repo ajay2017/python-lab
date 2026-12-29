@@ -43,14 +43,14 @@ def _holds(rows, ticker, trade_day, trades=None):
 
 def test_every_gate_id_is_in_exactly_one_set():
     sets = [ghb.HELD_CALL_IDS, ghb.SELL_SIDE_CONFLICT_GATES, ghb.NO_TICKER_GATES,
-            ghb.OWNER_CAUSED_GATES]
+            ghb.OWNER_CAUSED_GATES, ghb.SHADOW_GATES]
     for gid in GATE_IDS:
         assert sum(gid in s for s in sets) == 1, f"{gid} must be in exactly one set"
 
 
 def test_no_classified_id_is_unregistered():
     for s in (ghb.HELD_CALL_IDS, ghb.SELL_SIDE_CONFLICT_GATES, ghb.NO_TICKER_GATES,
-              ghb.OWNER_CAUSED_GATES):
+              ghb.OWNER_CAUSED_GATES, ghb.SHADOW_GATES):
         assert s <= set(GATE_IDS)
 
 

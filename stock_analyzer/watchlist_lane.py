@@ -238,6 +238,10 @@ IGNORED_KEYS = (
     "entry_held_adds", "pair_blocked_adds", "risk_blocked_adds", "room_blocked_adds",
     "sector_blocked_adds", "leading_sectors", "macro_coverage_expired", "corr_unchecked",
     "room_links",
+    # EtfBuyBarSplit C4 (G-41): a measure-only SHADOW count Grow never renders. Vetoing on it would
+    # drop a Watchlist fund with no Grow row saying why; the page's own up-day parity is register
+    # row WatchlistEtfNoCall.
+    "etf_up_day_shadow",
 )
 # Key presence. The builder (`daily_briefing._grow_today`, every return path) and
 # `trend_hold.apply_to_grow` always set every VETO / PACING key above EXCEPT the three group keys,

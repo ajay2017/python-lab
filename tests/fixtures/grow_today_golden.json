@@ -4829,6 +4829,7 @@
   "entry_held_adds": [],
   "entry_hold": null,
   "etf_screened_out": [],
+  "etf_up_day_shadow": [],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],
@@ -4943,6 +4944,7 @@
     "ticker": "SPY"
    }
   ],
+  "etf_up_day_shadow": [],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],
@@ -4995,6 +4997,7 @@
     "ticker": "SPY"
    }
   ],
+  "etf_up_day_shadow": [],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],
@@ -10048,6 +10051,19 @@
   "entry_held_adds": [],
   "entry_hold": null,
   "etf_screened_out": [],
+  "etf_up_day_shadow": [
+   {
+    "composite_score": 85.0,
+    "counterfactual": true,
+    "gate_id": "G-41",
+    "gate_threshold": 0.5,
+    "gate_value": 0.0,
+    "group": "Broad Market",
+    "price": 450.0,
+    "reason": "only the up-day rule held it",
+    "ticker": "SPY"
+   }
+  ],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],
@@ -10093,6 +10109,7 @@
   "entry_held_adds": [],
   "entry_hold": null,
   "etf_screened_out": [],
+  "etf_up_day_shadow": [],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],
@@ -10138,6 +10155,19 @@
   "entry_held_adds": [],
   "entry_hold": null,
   "etf_screened_out": [],
+  "etf_up_day_shadow": [
+   {
+    "composite_score": 85.0,
+    "counterfactual": true,
+    "gate_id": "G-41",
+    "gate_threshold": 0.5,
+    "gate_value": 0.0,
+    "group": "Broad Market",
+    "price": 450.0,
+    "reason": "only the up-day rule held it",
+    "ticker": "SPY"
+   }
+  ],
   "fit_unpriced_picks": [],
   "flat_day_held": [],
   "leading_sectors": [],

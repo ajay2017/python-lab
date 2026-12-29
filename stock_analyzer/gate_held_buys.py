@@ -47,6 +47,7 @@ from numbers import Real as _Real
 
 import pandas as pd
 
+from stock_analyzer import gate_registry
 from stock_analyzer.constants import COMPOSITE_BUY
 from stock_analyzer.entry_call_action import (
     ENTRY_CALL_REC_TYPES, REASON_GROW_UNREAD_OR_UNCHECKED, _call_date, _norm_text, _truthy_flag,
@@ -55,7 +56,7 @@ from stock_analyzer.trade_day import et_day
 
 
 # ── Gate classification ─────────────────────────────────────────────────────
-# Every `gate_registry.GATE_IDS` key is in exactly one of the four sets below
+# Every `gate_registry.GATE_IDS` key is in exactly one of the five sets below
 # (tests/test_gate_held_buys.py fails on an unclassified new id).
 
 # Lane -> the gate ids whose binding row there means "the app held this name back".
@@ -84,6 +85,10 @@ SELL_SIDE_CONFLICT_GATES: frozenset = frozenset({"G-01", "G-02", "G-09", "G-18",
 
 # Not about one ticker (the bear-day synthetic row).
 NO_TICKER_GATES: frozenset = frozenset({"G-23"})
+
+# A measure-only SHADOW count (EtfBuyBarSplit C4: G-41, ledger lane "shadow"): a fund the
+# up-day rule alone held on a flat session. Never a held call, never a "held back" tag.
+SHADOW_GATES: frozenset = gate_registry.SHADOW_GATE_IDS
 
 # The S&P 500 trend hold, on both surfaces (Watchlist G-37, Grow Today G-37g): the one
 # gate 📜 Recommendations History explains when a month has no buy call.
