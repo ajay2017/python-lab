@@ -467,3 +467,77 @@ def test_grow_fund_bar_golden(total, tone, aum, ok, why):
 def test_reason_bull_days_only_constant_is_the_legacy_text():
     from stock_analyzer.etf_candidates import REASON_BULL_DAYS_ONLY
     assert REASON_BULL_DAYS_ONLY == "bull days only"
+
+
+# ── held_group_state (EtfBuyBarSplit C2a): D-G for one fund, for the buy pages ──
+from stock_analyzer.etf_candidates import held_group_state  # noqa: E402
+
+_REG_OK = {"state": "ok", "payload": {"Broad Market": ["SPY", "VOO", "IVV"],
+                                      "Nasdaq": ["QQQ"], "Solo": ["XLK", "VGT"]}}
+
+
+def test_held_group_spy_held_voo_asked_is_held_group_naming_spy():
+    assert held_group_state("VOO", _REG_OK, {"SPY"}) == {
+        "state": "held_group", "held": "SPY", "group": "Broad Market"}
+
+
+def test_held_group_is_case_insensitive_on_both_sides():
+    assert held_group_state("voo", _REG_OK, ["spy"])["held"] == "SPY"
+
+
+def test_held_group_a_fund_in_no_group_is_clear():
+    assert held_group_state("QQQ", _REG_OK, {"SPY"}) == {"state": "clear"}
+    assert held_group_state("ARKK", _REG_OK, {"SPY"}) == {"state": "clear"}
+
+
+def test_held_group_a_group_with_no_held_member_is_clear():
+    assert held_group_state("VOO", _REG_OK, set()) == {"state": "clear"}
+    assert held_group_state("XLK", _REG_OK, {"SPY"}) == {"state": "clear"}
+
+
+def test_held_group_the_held_fund_itself_is_not_screened():
+    assert held_group_state("SPY", _REG_OK, {"SPY"}) == {"state": "clear"}
+
+
+def test_held_group_names_the_first_held_member_in_registry_order():
+    assert held_group_state("IVV", _REG_OK, {"VOO", "SPY"})["held"] == "SPY"
+
+
+def test_held_group_unread_registry_is_unread_with_its_why():
+    got = held_group_state("VOO", {"state": "unread", "why": "db down"}, {"SPY"})
+    assert got == {"state": "unread", "why": "db down"}
+    assert held_group_state("VOO", {"state": "unread"}, {"SPY"})["state"] == "unread"
+
+
+def test_held_group_not_wired_is_none():
+    assert held_group_state("VOO", None, {"SPY"}) is None
+
+
+@pytest.mark.parametrize("reg", [
+    "x", [], 5, {}, {"state": "ok"}, {"state": "ok", "payload": None},
+    {"state": "ok", "payload": ["SPY"]}, {"state": "weird", "payload": {"G": ["SPY"]}},
+])
+def test_held_group_a_malformed_registry_is_unread_never_clear(reg):
+    assert held_group_state("VOO", reg, {"SPY"})["state"] == "unread"
+
+
+def test_held_group_a_held_set_that_cannot_be_iterated_is_unread():
+    assert held_group_state("VOO", _REG_OK, 5)["state"] == "unread"
+
+
+def test_held_group_held_via_last_held_only_still_counts():
+    # The caller unions book["held_set"] with book["last_held"] (an unpriced holding is held).
+    held = set() | set(["SPY"])
+    assert held_group_state("VOO", _REG_OK, held)["state"] == "held_group"
+
+
+def test_held_group_agrees_with_resolve_etf_candidates():
+    held = {"SPY"}
+    for c in resolve_etf_candidates(_REG_OK["payload"], held):
+        got = held_group_state(c["ticker"], _REG_OK, held)
+        assert (got["state"] == "held_group") is (c.get("kind") == "held_group")
+
+
+def test_held_group_empty_ticker_is_clear_not_a_crash():
+    assert held_group_state("", _REG_OK, {"SPY"}) == {"state": "clear"}
+    assert held_group_state(None, _REG_OK, {"SPY"}) == {"state": "clear"}

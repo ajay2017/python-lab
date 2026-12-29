@@ -41,6 +41,9 @@ _LEGACY_DATA_REASONS = {
     _fund_buy_bar.LEG_TOTAL_UNREAD: "ETF composite unavailable",
     _fund_buy_bar.LEG_AUM_UNREAD:   "fund size unknown",
     _fund_buy_bar.LEG_AUM_LOW:      "AUM below floor",
+    # score_legs' own-fault fallback (a blow-up mid-read). Grow's pre-split fallback was
+    # the composite text, and a fund whose read failed must never fall through to a pass.
+    _fund_buy_bar.LEG_CHECK_FAILED: "ETF composite unavailable",
 }
 
 
@@ -115,6 +118,50 @@ def resolve_etf_candidates(registry_payload: "dict | None", held_tickers) -> "li
     return out
 
 
+def held_group_state(ticker, registry, held) -> "dict | None":
+    """D-G for ONE fund, for the buy pages (EtfBuyBarSplit): does the owner already hold a
+    member of this fund's registry group? Reuses `resolve_etf_candidates`, so a page and
+    Grow Today screen the same names for the same reason.
+
+    `registry` is None when the surface does not carry the registry (not wired), else
+    ``{"state": "ok", "payload": {group: [tickers]}}`` or ``{"state": "unread", "why": str}``.
+    `held` is an iterable of held tickers, any case (include unpriced holdings: a holding
+    the book couldn't price is still held).
+
+    Returns None (not wired), ``{"state": "unread", "why": str}`` (the registry couldn't be
+    read, or the input is malformed: fail closed, never "clear"), ``{"state": "held_group",
+    "held": <first held member>, "group": <group name>}``, or ``{"state": "clear"}`` (the fund
+    is in no group, or its group has no held member). Never raises."""
+    why = "the fund list couldn't be read"
+    try:
+        if registry is None:
+            return None
+        if not isinstance(registry, dict):
+            return {"state": "unread", "why": why}
+        if registry.get("state") != "ok":
+            w = registry.get("why")
+            return {"state": "unread", "why": w if isinstance(w, str) and w.strip() else why}
+        payload = registry.get("payload")
+        cands = resolve_etf_candidates(payload, held)
+        if cands is None:
+            return {"state": "unread", "why": why}
+        tk = str(ticker).strip().upper()
+        for c in cands:
+            if c.get("kind") == "held_group" and c.get("ticker") == tk:
+                held_upper = {str(t).strip().upper() for t in (held or [])}
+                raw_members = payload.get(c["group"])
+                members = [str(m).strip().upper()
+                           for m in (raw_members if raw_members is not None else [])
+                           if str(m).strip()]
+                first = next((m for m in members if m in held_upper), None)
+                if first is None:
+                    return {"state": "unread", "why": why}
+                return {"state": "held_group", "held": first, "group": c["group"]}
+        return {"state": "clear"}
+    except Exception:
+        return {"state": "unread", "why": why}
+
+
 def etf_newpick_eligible(bundle: "dict | None", tone: str) -> "tuple[bool, str | None]":
     """Is `bundle` (a `bundle_loader.load_bundle` result for an ETF registry
     candidate) eligible to become a NEW Grow Today pick today?
@@ -171,8 +218,11 @@ def etf_newpick_eligible(bundle: "dict | None", tone: str) -> "tuple[bool, str |
     s = _fund_buy_bar.score_legs(bundle)
     if s["state"] == "not_fund":  # reached only by a non-dict mapping bundle; fail closed
         return False, "not classified as an ETF"
-    if s["state"] != "clear" and s["leg"] in _LEGACY_DATA_REASONS:
-        return False, _LEGACY_DATA_REASONS[s["leg"]]
+    # Structural refusal: anything that is not "clear" or a policy "hold" (an unread leg, a
+    # fallback leg, a state this code does not know) refuses; only the AUM floor hold is
+    # decided here (Grow's order is total -> AUM -> tone -> score).
+    if s["state"] not in ("clear", "hold") or s["leg"] == _fund_buy_bar.LEG_AUM_LOW:
+        return False, _LEGACY_DATA_REASONS.get(s["leg"], "ETF composite unavailable")
 
     if _fund_buy_bar.up_day_leg(tone)["state"] != "clear":
         return False, REASON_BULL_DAYS_ONLY

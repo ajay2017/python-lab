@@ -18,6 +18,9 @@ the correlated-group cap:
                                           that set plus the name itself when this surface's own
                                           read is DISPUTED (a frozenset, fail closed): the ONE
                                           `price_held` the callers hand `in_lane`
+  grow_listed(ticker, budget, today, *, price_held=None)
+                                          True / False / None: is the name on today's Grow Today
+                                          LIST (no allocation leg; the fund up-day leg, Q3)
   watchlist_emailed(ticker, allocs)       True / False / None: an unreleased emailed
                                           Watchlist allocation for the name (C3b-1)
   lane_member(ticker, budget)             True / False / None: is the name one of 🏠 Home's
@@ -210,6 +213,37 @@ def in_lane(ticker, budget, allocs, today, *, price_held=None) -> "bool | None":
         if grow_known and allocs_known:
             return False
         return None
+    except Exception:
+        return None
+
+
+def grow_listed(ticker, budget, today, *, price_held=None) -> "bool | None":
+    """Is `ticker` on today's 🏠 Home Grow Today LIST (EtfBuyBarSplit Q3)? The fund up-day
+    leg passes a flat-day fund only while Home's own list holds it.
+
+    True: `budget` (the `lane_budget(...)` result: Home's budget cache, trusted only for
+    today and the current epoch) describes `today` and carries `grow_tickers`
+    (`budget_view.grow_list_known`), the ticker is in it, and it is neither in the cache's
+    `price_held` list nor in the caller's `price_held`. False: the list is known and the
+    ticker is not in it, or the ticker is price-held (Grow Today's own call on a price-held
+    name is a hold; checked first, like `in_lane`, whether or not the list could be read).
+    None: the list can't be read for today (a cache from another ET day or epoch, None,
+    offline, malformed).
+
+    NO allocation leg, unlike `in_lane`: an emailed allocation alone never counts (owner
+    Q3, 2026-12-28). Never raises (-> None)."""
+    try:
+        tk = str(ticker).strip().upper()
+        if not tk:
+            return None
+        if price_held is not None and tk in {str(t).strip().upper() for t in price_held}:
+            return False
+        if not _budget_view.grow_list_known(budget, today):
+            return None
+        cache_held = budget.get("price_held")
+        if isinstance(cache_held, list) and tk in {str(t).strip().upper() for t in cache_held}:
+            return False
+        return tk in {str(t).strip().upper() for t in budget["grow_tickers"]}
     except Exception:
         return None
 

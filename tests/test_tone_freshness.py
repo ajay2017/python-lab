@@ -494,7 +494,8 @@ def test_entry_check_binding_precedence():
     assert ee._ABSTENTION_CHECKS == frozenset(
         {"tone_unread", "macro_unread", "trades_unread", "earnings_unknown", "trend_unread",
          "stretch_unread",    # B3 (entry timing C1): the price stretch that couldn't be measured
-         "price_dispute"})    # XcheckBuyHold C1: the two price sources disagree (a data abstention)
+         "price_dispute",     # XcheckBuyHold C1: the two price sources disagree (a data abstention)
+         "fund_bar_unread"})  # EtfBuyBarSplit C2a: a fund leg that couldn't be read
     r = ee.entry_check(bundle={}, tone_state=flat, sector="Tech", macro_map=None,
                        news=news)
     assert [h["check"] for h in r["holds"]] == ["macro_unread", "news"]

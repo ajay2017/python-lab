@@ -164,9 +164,10 @@ def test_a_bundle_whose_get_raises_is_not_a_fund_never_frozen():
     assert fbb.score_legs(_RaisingGet(asset_type="etf"))["state"] == "not_fund"
 
 
-def test_a_fund_that_blows_up_mid_read_is_unread():
+def test_a_fund_that_blows_up_mid_read_is_unread_with_its_own_leg():
+    # EtfBuyBarSplit C2a (C1 review (c)): never blamed on the composite.
     s = fbb.score_legs(_RaisesOnTotal())
-    assert s["state"] == "unread" and s["leg"] == fbb.LEG_TOTAL_UNREAD
+    assert s["state"] == "unread" and s["leg"] == fbb.LEG_CHECK_FAILED
 
 
 # ── C0 parity: the pages must hold a 70.0 fund on a bull day ─────────────────

@@ -12,15 +12,18 @@ Pure: no clock reads (``now_et`` / ``today`` are always passed in), no app or
 from __future__ import annotations
 
 import math
-from datetime import date, time as _time
+from datetime import date, datetime as _datetime, time as _time
 from zoneinfo import ZoneInfo
 
 from stock_analyzer import buy_check_state as _bcs
 from stock_analyzer import entry_stretch as _es
+from stock_analyzer import fund_buy_bar as _fbb
 from stock_analyzer import journal_read as _jr
 from stock_analyzer import macro_read as _mr
 from stock_analyzer import macro_sector_gate as _msg
 from stock_analyzer import price_dispute_hold as _pdh
+from stock_analyzer import session_label as _sl
+from stock_analyzer import session_phase as _sp
 from stock_analyzer import tone_freshness as _tf
 from stock_analyzer import trend_hold as _th
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
@@ -29,7 +32,9 @@ from stock_analyzer.news_feed import (
 )
 
 from stock_analyzer.constants import (
+    COMPOSITE_STRONG_BUY,
     EARNINGS_IMMINENT_DAYS,
+    ETF_AUM_THIN_FLOOR_USD,
     EARNINGS_PAST_DATE_HOLD_DAYS,
     GROW_TODAY_MAX_FUND_AGE_DAYS,
     MACRO_IMMINENT_DAYS,
@@ -426,8 +431,142 @@ def check_price_dispute(ctx):
                              grow_lane=ctx.get("grow_lane"))
 
 
+# ── Fund buy bar (EtfBuyBarSplit C2a; wired into DEFAULT_CHECKS by C2b) ─────
+def _fund_hold(leg, ticker, *, total=None, aum=None, held=None, group=None, pct=None,
+               origin=None) -> dict:
+    """A fund hold dict for one `fund_buy_bar` leg: its wording from `fund_buy_bar.hold_text`,
+    its check name from `fund_buy_bar.CHECK_BY_LEG`; ``origin`` names the producing check
+    (`fund_bar` / `fund_up_day`). No gate id and no ledger row (pages write
+    none). `same_check` None: no other surface applies a fund hold's sentence."""
+    txt = _fbb.hold_text(leg, ticker=ticker, total=total, aum=aum, held=held, group=group,
+                         pct=pct)
+    gv, gt = ((total, COMPOSITE_STRONG_BUY) if leg == _fbb.LEG_SCORE
+              else (aum, ETF_AUM_THIN_FLOOR_USD) if leg == _fbb.LEG_AUM_LOW
+              else (pct, MARKET_TONE_BULL_PCT) if leg == _fbb.LEG_UP_DAY
+              else (None, None))
+    return {
+        "kind": "hold", "check": _fbb.CHECK_BY_LEG[leg], "gate_id": None, "leg": leg,
+        # which check function produced it (a crash inside check_fund_up_day reads on the
+        # "Fund up day" tile, not the "Fund bar" tile)
+        "origin": origin or (_fbb.CHECK_FUND_UP_DAY if leg == _fbb.LEG_UP_DAY
+                             else _fbb.CHECK_FUND_BAR),
+        "reason": txt["reason"], "clears_when": txt["clears_when"],
+        "gate_value": gv, "gate_threshold": gt,
+        "banner_title": txt["banner_title"], "banner_body": txt["banner_body"],
+        "same_check": None,
+    }
+
+
+def check_fund_bar(ctx):
+    """EtfBuyBarSplit (owner Q1): a not-held FUND meets 🏠 Grow Today's own fund bar on every
+    page, before the tone and the trend. Never raises, and a non-fund (None, {}, a non-dict,
+    a stock, a legacy bundle with no asset_type) is always None, so no stock is ever frozen.
+    A fund whose check blows up holds as the abstention ``fund_bar_unread`` ("the fund check
+    couldn't run"); if even "is it a fund" can't be judged the answer is None.
+
+    Policy legs first, in this order, the first one found is the ``fund_bar`` hold: (1) D-G, a
+    fund you hold tracks the same index (``ctx["fund_ctx"]["group"]`` state ``held_group``),
+    (2) fund assets under the floor, (3) composite under the bar. Then the abstentions
+    (``fund_bar_unread``): the registry unread, the composite unread, the fund size unread.
+    A fund at 70 whose size is unread is "needs 75" (true and decisive), not "no decision".
+    Otherwise a pass note (check ``fund_bar``). ``fund_ctx`` None / absent = not wired: no D-G
+    leg and no same-index clause in the pass note."""
+    try:
+        if not _fbb.is_fund(ctx.get("bundle")):
+            return None
+    except Exception:
+        return None
+    tk = None
+    try:
+        tk = ctx.get("ticker")
+        fc = ctx.get("fund_ctx")
+        # Only fund_ctx None is "not wired". A fund_ctx that is given but malformed (not a
+        # dict, or no "group" key) means the registry read can't be trusted: unread, never
+        # silently skipped. {"group": None} is the explicit "D-G not wired".
+        group_bad = fc is not None and (not isinstance(fc, dict) or "group" not in fc)
+        group = fc.get("group") if isinstance(fc, dict) else None
+        gstate = group.get("state") if isinstance(group, dict) else None
+        s = _fbb.bar_legs(ctx.get("bundle"))
+        v = s["values"]
+        if gstate == "held_group":
+            return _fund_hold(_fbb.LEG_GROUP_HELD, tk, held=group.get("held"),
+                              group=group.get("group"))
+        if s["state"] == "hold":
+            return _fund_hold(s["leg"], tk, total=v["total"], aum=v["aum"])
+        if group_bad or (group is not None and gstate != "clear"):
+            return _fund_hold(_fbb.LEG_GROUP_UNREAD, tk)
+        if s["state"] == "unread":
+            return _fund_hold(s["leg"], tk)
+        if s["state"] != "clear":
+            return _fund_hold(_fbb.LEG_CHECK_FAILED, tk)
+        return {"kind": "passed", "check": _fbb.CHECK_FUND_BAR,
+                "detail": _fbb.pass_detail(tk, v["total"], v["aum"], group is not None)}
+    except Exception:
+        try:
+            return _fund_hold(_fbb.LEG_CHECK_FAILED, tk, origin=_fbb.CHECK_FUND_BAR)
+        except Exception:
+            return None
+
+
+def check_fund_up_day(ctx):
+    """EtfBuyBarSplit (owner Q2 / Q3): a not-held FUND is bought only on an up day. Never
+    raises; a non-fund is always None; a fund whose check blows up is ``fund_bar_unread``.
+
+    The market read (``ctx["tone_state"]``) must be available, else None (``check_tone`` holds
+    as ``tone_unread`` and speaks once); a bear read is None too (``check_tone`` holds it). Then
+    the read's ``as_of`` must be an aware datetime, else the abstention ``fund_bar_unread``
+    ("today's market move couldn't be dated", fail closed). A read NOT from today's open
+    session (``session_label.price_move_session`` says the read time is before today's open,
+    a weekend or a holiday, or the read is at or after ``session_phase.session_close``, 16:00
+    or the half-day close) is None: ``page_sizing.session_hold`` withholds every size outside
+    the session, the same as for a stock. Inside the session: tone bull is a pass note (check
+    ``fund_up_day``); tone flat is a pass note with lane "grow" only when
+    ``ctx["fund_ctx"]["listed"]`` is True (Home's Grow Today list holds the fund today, Q3),
+    else a ``fund_up_day`` hold (no gate id). Any other tone holds (only bull and a listed flat
+    pass)."""
+    try:
+        if not _fbb.is_fund(ctx.get("bundle")):
+            return None
+    except Exception:
+        return None
+    tk = None
+    try:
+        tk = ctx.get("ticker")
+        ts = ctx.get("tone_state")
+        if not isinstance(ts, dict) or not ts.get("available"):
+            return None
+        tone = ts.get("tone")
+        if tone == "bear":
+            return None
+        as_of = ts.get("as_of")
+        if (not isinstance(as_of, _datetime) or as_of.tzinfo is None
+                or as_of.tzinfo.utcoffset(as_of) is None):
+            return _fund_hold(_fbb.LEG_DATE_UNREAD, tk, origin=_fbb.CHECK_FUND_UP_DAY)
+        t = as_of.astimezone(_ET_ZONE)
+        is_today, day = _sl.price_move_session(t)
+        if not is_today or t >= _sp.session_close(day):
+            return None
+        pct = ts.get("sp500_pct")
+        pct = pct if _finite(pct) else None
+        if _fbb.up_day_leg(tone)["state"] == "clear":
+            return {"kind": "passed", "check": _fbb.CHECK_FUND_UP_DAY,
+                    "detail": _fbb.up_day_pass_detail(pct)}
+        fc = ctx.get("fund_ctx")
+        if tone == "flat" and isinstance(fc, dict) and fc.get("listed") is True:
+            return {"kind": "passed", "check": _fbb.CHECK_FUND_UP_DAY, "lane": "grow",
+                    "detail": _fbb.PASS_DETAIL_LISTED}
+        return _fund_hold(_fbb.LEG_UP_DAY, tk, pct=pct, origin=_fbb.CHECK_FUND_UP_DAY)
+    except Exception:
+        try:
+            return _fund_hold(_fbb.LEG_CHECK_FAILED, tk, origin=_fbb.CHECK_FUND_UP_DAY)
+        except Exception:
+            return None
+
+
 # stale -> tone -> macro -> news -> earnings -> journal -> trend -> stretch -> price_dispute. A
-# future check is one function above plus one entry here.
+# future check is one function above plus one entry here. (`check_fund_bar` and
+# `check_fund_up_day` join the tuple in EtfBuyBarSplit C2b: fund_bar after stale, fund_up_day
+# after tone.)
 DEFAULT_CHECKS = (check_stale, check_tone, check_macro, check_news, check_earnings,
                   check_journal, check_trend, check_stretch, check_price_dispute)
 
@@ -441,7 +580,8 @@ DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 # "no decision" classifier such as watchlist_lane._ABSTAIN_HOLD).
 _ABSTENTION_CHECKS = frozenset({"tone_unread", _mr.CHECK_UNREAD, _jr.CHECK_UNREAD,
                                 _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD,
-                                _es.CHECK_UNREAD, _pdh.CHECK_PRICE_DISPUTE})
+                                _es.CHECK_UNREAD, _pdh.CHECK_PRICE_DISPUTE,
+                                _fbb.CHECK_FUND_BAR_UNREAD})
 
 
 def _binding_hold(holds):
@@ -457,7 +597,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
                 news=None, earnings_days=None, gate_ids=None, checks=None,
                 ticker=None, news_read_failed=False, trades_read=None,
                 trend_state=None, sector_error=False, as_of=None,
-                grow_lane=None, price_check=None) -> dict:
+                grow_lane=None, price_check=None, fund_ctx=None) -> dict:
     """Run every check; never returns None.
 
     Returns ``eligible``/``holds``/``binding`` plus ``unchecked`` (checks that
@@ -483,6 +623,9 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     `price_dispute_hold.ticker_input`'s result for this name: a disputed one holds it
     (``price_dispute``, an abstention: no gate id, no ledger row), an unchecked one adds the
     "couldn't be checked against a second source" note; None = not wired (no hold, no note).
+    ``fund_ctx`` (EtfBuyBarSplit) is ``{"listed": True|False|None, "group": {"state": "clear"} |
+    {"state": "held_group", "held", "group"} | {"state": "unread", "why"} | None}`` for a
+    not-held fund, read only by ``check_fund_bar`` / ``check_fund_up_day``; None = not wired.
     """
     ctx = {
         "bundle": bundle, "tone_state": tone_state, "sector": sector,
@@ -490,7 +633,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
         "gate_ids": gate_ids, "ticker": ticker, "news_read_failed": news_read_failed,
         "trades_read": trades_read, "trend_state": trend_state,
         "sector_error": sector_error, "as_of": as_of, "grow_lane": grow_lane,
-        "price_check": price_check,
+        "price_check": price_check, "fund_ctx": fund_ctx,
     }
     holds: list = []
     unchecked: list = []
@@ -1138,7 +1281,7 @@ def analysis_needs_check(basis, label, held) -> bool:
 def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                             classified, news_items, earnings, today: date,
                             ticker=None, sector_error=False, grow_lane=None,
-                            price_check=None) -> dict:
+                            price_check=None, fund_ctx=None) -> dict:
     """Build the per-ticker context with the Watchlist's own helpers, run
     ``entry_check`` and decide.  A crash anywhere in the check fails CLOSED
     (``reason_if_no_size`` = "entry check couldn't run"); a held name or a
@@ -1146,7 +1289,8 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
     ``entry_rr_hold.in_lane`` read for this ticker (True = 🏠 Grow Today's own name: the
     price-stretch check passes); the price stretch is measured as of ``run_ctx["as_of"]``.
     ``price_check`` (XcheckBuyHold C1) is `price_dispute_hold.ticker_input`'s result for this
-    ticker (None = not wired)."""
+    ticker (None = not wired). ``fund_ctx`` (EtfBuyBarSplit) is ``entry_check``'s fund input for a
+    not-held fund (None = not wired)."""
     needs_check = analysis_needs_check(basis, label, held)
     entry = None
     crashed = False
@@ -1167,7 +1311,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                 trend_state=tctx["trend_state"],
                 sector_error=tctx["sector_error"],
                 as_of=tctx["as_of"], grow_lane=tctx["grow_lane"],
-                price_check=tctx["price_check"],
+                price_check=tctx["price_check"], fund_ctx=fund_ctx,
             )
         except Exception:
             entry, crashed = None, True
@@ -1216,6 +1360,47 @@ def _stretch_tile(holds, passed, crashed) -> "dict | None":
     if note.get("lane") is True:
         return {"label": "Stretch", "state": None, "detail": str(note.get("detail") or "")}
     return {"label": "Stretch", "state": True, "detail": str(note.get("detail") or "")}
+
+
+def _fund_tiles(decision, holds, passed, crashed) -> "list[dict]":
+    """The "Fund bar" and "Fund up day" tiles (EtfBuyBarSplit), LAST on the card so every
+    existing tile keeps its index. A tile shows only when its check left a hold or a pass note;
+    both read "not checked" when the entry check crashed on a fund (``decision["basis"]`` is
+    "etf"). A stock never gets them: its decision carries neither hold nor note, and a crashed
+    stock's basis is not "etf". The up-day tile also reads the fund-bar abstention for an
+    undatable market read (leg ``date_unread``)."""
+    if crashed:
+        if decision.get("basis") == "etf":
+            return [{"label": "Fund bar", "state": None, "detail": "not checked"},
+                    {"label": "Fund up day", "state": None, "detail": "not checked"}]
+        return []
+
+    def _is_up_hold(h):
+        return isinstance(h, dict) and (
+            h.get("check") == _fbb.CHECK_FUND_UP_DAY
+            or h.get("origin") == _fbb.CHECK_FUND_UP_DAY
+            or (h.get("check") == _fbb.CHECK_FUND_BAR_UNREAD
+                and h.get("leg") == _fbb.LEG_DATE_UNREAD))
+
+    bar_hold = next((h for h in holds if isinstance(h, dict) and not _is_up_hold(h)
+                     and h.get("check") in (_fbb.CHECK_FUND_BAR, _fbb.CHECK_FUND_BAR_UNREAD)),
+                    None)
+    up_hold = next((h for h in holds if _is_up_hold(h)), None)
+    bar_note = next((p for p in passed if isinstance(p, dict)
+                     and p.get("check") == _fbb.CHECK_FUND_BAR), None)
+    up_note = next((p for p in passed if isinstance(p, dict)
+                    and p.get("check") == _fbb.CHECK_FUND_UP_DAY), None)
+    out = []
+    for label, hold, note in (("Fund bar", bar_hold, bar_note),
+                              ("Fund up day", up_hold, up_note)):
+        if hold is not None:
+            unread = hold.get("check") == _fbb.CHECK_FUND_BAR_UNREAD
+            out.append({"label": label, "state": False,
+                        "detail": (("No decision: " if unread else "")
+                                   + str(hold.get("reason") or "held"))})
+        elif note is not None:
+            out.append({"label": label, "state": True, "detail": str(note.get("detail") or "")})
+    return out
 
 
 def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
@@ -1298,6 +1483,8 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     st_tile = _stretch_tile(holds, passed, crashed)
     if st_tile is not None:
         tiles.append(st_tile)
+    # EtfBuyBarSplit: the fund tiles, LAST (after the stretch tile). A stock gets none.
+    tiles.extend(_fund_tiles(decision, holds, passed, crashed))
     return tiles
 
 
@@ -1325,6 +1512,32 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
                      "until the check can run. Reload the page to retry."),
             "source": None,
         }
+    # EtfBuyBarSplit: a fund hold carries its own words ("Not a buy: ..."); never the stock
+    # banner's "The verdict stands on its own numbers" (a fund below its bar does not). A
+    # policy `fund_bar` hold ANYWHERE in the holds supplies the banner, even when an earlier
+    # check (stale data) is the binding one: the binding hold and every other hold then go
+    # under "Also:". Otherwise a binding hold that carries its own title supplies it.
+    _fh = decision.get("holds")
+    _fh = [] if _fh is None else _fh
+
+    def _has_title(h):
+        return (isinstance(h, dict) and isinstance(h.get("banner_title"), str)
+                and h["banner_title"].strip() != "")
+
+    _supplier = next((h for h in _fh if _has_title(h)
+                      and h.get("check") == _fbb.CHECK_FUND_BAR), None)
+    if _supplier is None and _has_title(binding):
+        _supplier = binding
+    if _supplier is not None:
+        _fo = [str(h.get("reason")) for h in _fh
+               if isinstance(h, dict) and h is not _supplier and h.get("reason")]
+        _fbody = str(_supplier.get("banner_body") or "").strip()
+        if _fo:
+            _fbody += " Also: " + "; ".join(_fo) + "."
+        _fc = _supplier.get("clears_when")
+        if _fc:
+            _fbody += f" Clears when: {_fc}."
+        return {"title": _supplier["banner_title"], "body": _fbody.strip(), "source": None}
     reason = binding.get("reason") or "held by the entry check"
     lead = "deferred: " if binding.get("check") == "tone" else "held: "
     _noun = "an add" if _trend_held else "an entry"
@@ -1352,7 +1565,11 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
     # does not "stand on its own numbers": the price those numbers read is the disputed one.
     _disputed = any(isinstance(h, dict) and h.get("check") == _pdh.CHECK_PRICE_DISPUTE
                     for h in all_holds)
-    body = ("No size is offered today." if _disputed
+    # A fund hold beside a non-fund binding hold (stale data, say) never reads "the verdict
+    # stands on its own numbers" either: a fund under its bar has no standing verdict.
+    _fund_hold_present = any(isinstance(h, dict) and h.get("check") in _fbb.NOT_A_BUY_CHECKS
+                             for h in all_holds)
+    body = ("No size is offered today." if (_disputed or _fund_hold_present)
             else "The verdict stands on its own numbers; no size is offered today.")
     if same:
         body += " " + same
@@ -1390,6 +1607,10 @@ _ANALYSIS_SHARES_EXTRA = {
     "rr": f"entry R:R below the {RR_ENTRY_MIN:g}:1 bar",
     "rr_unread": "entry R:R couldn't be measured",
     "rr_failed": "entry R:R check couldn't run",
+    # EtfBuyBarSplit: the fund buy bar's three checks (fund_buy_bar.NOT_A_BUY_CHECKS).
+    _fbb.CHECK_FUND_BAR: "fund bar",
+    _fbb.CHECK_FUND_UP_DAY: "funds buy on up days only",
+    _fbb.CHECK_FUND_BAR_UNREAD: "fund check couldn't run",
 }
 
 

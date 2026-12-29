@@ -729,3 +729,70 @@ def test_user_guide_gate_checks_paragraph_no_longer_says_awareness_only():
     assert "they don't block you from entering" not in src
     assert "the decision banner above the Trade Plan states whether the app gives a size" in src
     assert "F-43b" not in src[src.index("# ── Trade Plan / Exit Plan"):][:400]
+
+
+# ═══════════════ grow_listed (EtfBuyBarSplit C2a, owner Q3): the list only, no allocation leg ═══════════════
+def _glist(day=TODAY, tickers=("VOO",), **extra):
+    return {"day": day.isoformat(), "grow_tickers": list(tickers), "per_ticker": {}, **extra}
+
+
+def test_grow_listed_true_for_a_name_on_a_known_list():
+    assert erh.grow_listed("VOO", _glist(), TODAY) is True
+    assert erh.grow_listed(" voo ", _glist(), TODAY) is True
+
+
+def test_grow_listed_false_for_a_name_not_on_a_known_list():
+    assert erh.grow_listed("IVV", _glist(), TODAY) is False
+    assert erh.grow_listed("IVV", _glist(tickers=()), TODAY) is False
+
+
+def test_grow_listed_a_price_held_name_is_not_listed_either_source():
+    assert erh.grow_listed("VOO", _glist(price_held=["VOO"]), TODAY) is False
+    assert erh.grow_listed("VOO", _glist(), TODAY, price_held={"voo"}) is False
+    # the caller's own dispute beats an unreadable list too (a hold either way, like in_lane)
+    assert erh.grow_listed("VOO", None, TODAY, price_held=frozenset({"VOO"})) is False
+    assert erh.grow_listed("VOO", _glist(), TODAY, price_held=frozenset()) is True
+
+
+@pytest.mark.parametrize("budget", [
+    None, "x", [], {},
+    {"day": TODAY.isoformat()},                                              # no list
+    {"day": TODAY.isoformat(), "grow_tickers": None, "per_ticker": {}},
+    {"day": TODAY.isoformat(), "grow_tickers": ["VOO"]},                     # no per_ticker
+    {"day": (TODAY - datetime.timedelta(days=3)).isoformat(),                # Friday's cache
+     "grow_tickers": ["VOO"], "per_ticker": {}},
+])
+def test_grow_listed_none_when_the_list_is_unknown_for_today(budget):
+    assert erh.grow_listed("VOO", budget, TODAY) is None
+
+
+def test_grow_listed_an_unreleased_grow_allocation_alone_never_counts():
+    # `in_lane` would say True here (an emailed Grow allocation); the fund up-day leg must not.
+    allocs = {"VOO": dict(_ALLOC)}
+    assert erh.in_lane("VOO", None, allocs, TODAY) is True
+    assert erh.grow_listed("VOO", None, TODAY) is None
+    # a known list WITHOUT the name stays False even with the allocation on file
+    assert erh.grow_listed("VOO", _glist(tickers=("SPY",)), TODAY) is False
+
+
+def test_grow_listed_another_epoch_memo_through_lane_budget_is_none():
+    raw = _glist()
+    memo_now = {"date": TODAY.isoformat(), "epoch": 4}
+    assert erh.grow_listed("VOO", erh.lane_budget(raw, memo_now, TODAY, 4), TODAY) is True
+    assert erh.grow_listed("VOO", erh.lane_budget(raw, memo_now, TODAY, 5), TODAY) is None
+    memo_old_day = {"date": (TODAY - datetime.timedelta(days=1)).isoformat(), "epoch": 4}
+    assert erh.grow_listed("VOO", erh.lane_budget(raw, memo_old_day, TODAY, 4), TODAY) is None
+
+
+@pytest.mark.parametrize("tk", [None, "", "  ", 5, object()])
+def test_grow_listed_never_raises_on_a_bad_ticker(tk):
+    assert erh.grow_listed(tk, _glist(), TODAY) in (None, False)
+
+
+def test_grow_listed_never_raises_on_a_bad_price_held():
+    assert erh.grow_listed("VOO", _glist(), TODAY, price_held=5) is None
+
+
+def test_entry_eligibility_still_does_not_import_entry_rr_hold():
+    src = (_ROOT / "stock_analyzer" / "entry_eligibility.py").read_text(encoding="utf-8")
+    assert "import entry_rr_hold" not in src and "from stock_analyzer.entry_rr_hold" not in src
