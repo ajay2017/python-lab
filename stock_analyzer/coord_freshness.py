@@ -112,9 +112,8 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     "_leverage_cache": {
         "producer": "home",
         "tier": TIER_DECORATIVE,
-        "why": "margin/leverage awareness. Documented as read-only and NEVER "
-               "gating (F-09d) — so a quiet surface here is a pure loss with "
-               "no compensating safety benefit; disclose, never withhold",
+        "why": "the leverage limit's own figures (reconciled_basis), relayed; "
+               "republished after a trade; None = the limit couldn't measure leverage",
     },
     "_acct_gate_cache": {
         "producer": "home",
@@ -643,11 +642,13 @@ SURFACE_KEYS: dict[str, tuple] = {
     "tj":    ("_acct_gate_cache", "_actions_cache", "_grow_composites", "_highbeta_share",
               "_port_risk_cache", "_wl_held_cache", "_home_synth_cache"),
     "tr":    (),
-    # NOT ("_leverage_cache",): app.py ~30041 states outright that 💰 Account
-    # computes its panel live, "NOT from _leverage_cache". Claiming it here
-    # would caption a figure recomputed this run as stale. Pre-existing Phase 1
+    # NOT ("_leverage_cache",): 💰 Account computes its panel live from the leverage limit's own
+    # figures (`account_leverage.read` over `reconciled_basis`), not from _leverage_cache.
+    # Claiming it here would caption a figure recomputed this run as stale. Pre-existing Phase 1
     # error, found in review 2026-08-28.
-    "acct":  (),
+    # LeverageReadoutStaleCashMix: 💰 Account states the leverage limit's decision from
+    # `_new_position_budget_cache` (the same relay Home / Risk Analysis / Summary use).
+    "acct":  ("_new_position_budget_cache",),
     # Batch 1b C3d: 🔔 Catalyst Watch's Radar / Entry Candidates rows state the buy call 🏠 Research
     # states, relayed from 🏠 Home's caches through the one `_relay_buy_views` read: the bundles
     # (`_grow_composites`), the risk cache the add gate reads, the budget, the book memo and the

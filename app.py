@@ -110,6 +110,7 @@ from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / ma
 from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
 from stock_analyzer import leverage_decision_text   # batch 1d: the leverage limit's decision in words (Home caption, 🔗 Risk Analysis banner, 🧾 Summary Book Safety)
 from stock_analyzer import leverage_limits   # LeverageLimits U2: limit_text() prints the limit in the Leverage tooltip
+from stock_analyzer import account_leverage   # LeverageReadoutStaleCashMix: the ONE reader of the account's leverage / total / margin-call figures (the limit's own)
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import behind_stop_line as _behind_stop_line   # YahooCloseLagNoFallback C2: the per-name behind / gap stop line
 from stock_analyzer import manual_stop_split as _manual_stop_split
@@ -4220,10 +4221,13 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             # The budget cache describes the PRE-trade book: publish "couldn't
             # check" and clear its stamp rather than leave it fresh-stamped.
             st.session_state["_new_position_budget_cache"] = None
+            # The leverage figure describes the PRE-trade book too (LeverageReadoutStaleCashMix).
+            st.session_state["_leverage_cache"] = None
             # The group read describes the PRE-trade book too: same rule.
             st.session_state["_group_cap_cache"] = None
             st.session_state["_corr_add_blocks_cache"] = None
-            _stamp_coord(["_new_position_budget_cache", "_group_cap_cache", "_corr_add_blocks_cache"])
+            _stamp_coord(["_new_position_budget_cache", "_leverage_cache", "_group_cap_cache",
+                          "_corr_add_blocks_cache"])
             # R7 C11: the trade IS written, so the book changed even though the
             # rebuild didn't run; without the bump the memo still reads "current".
             _bump_coord_epoch()
@@ -4282,6 +4286,17 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         # rebuilds the brief against the new book anyway.
         try:
             _rb_nc = _effective_net_capital(_value, port_df=port_df, holdings_df=h_df)
+            # LeverageReadoutStaleCashMix: the leverage figure from the same post-trade inputs
+            # (the limit's own basis); a failure here is None = couldn't measure, never the
+            # pre-trade figure left fresh-stamped.
+            try:
+                _rb_lev = account_leverage.read(
+                    _effective_capital.reconciled_basis(
+                        _rb_nc["budget_inputs"], _budget_strict_trades(), _today_et(), _now_et()),
+                    _get_or_offline(_rb_nc["budget_inputs"], "cash_balance"))
+                st.session_state["_leverage_cache"] = account_leverage.leverage_cache(_rb_lev)
+            except Exception:
+                st.session_state["_leverage_cache"] = None
             _rb_memo = _get_or_offline(st.session_state, "_home_synth_cache")
             _rb_raw = _get_or_offline(_rb_memo, "bundle")
             # Only a TODAY memo brief supplies candidates; an older one is
@@ -4301,6 +4316,7 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             )
         except Exception:
             st.session_state["_new_position_budget_cache"] = None
+            st.session_state["_leverage_cache"] = None
         # ClusterWeightUncapped C2a: publish the correlated groups from the new book (the read above;
         # its own try: a failure publishes None and never undoes the atomic commit above).
         try:
@@ -4313,7 +4329,7 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         # C4c: the G-25 / G-26 add-pause maps describe the PRE-trade book too; Home republishes them
         # on its next build, so until then "couldn't check" (None), never recomputed here.
         st.session_state["_corr_add_blocks_cache"] = None
-        _stamp_coord(["_acct_gate_cache", "_new_position_budget_cache", "_group_cap_cache", "_corr_add_blocks_cache"])
+        _stamp_coord(["_acct_gate_cache", "_new_position_budget_cache", "_leverage_cache", "_group_cap_cache", "_corr_add_blocks_cache"])
     except Exception as _exc:
         # Recorded rather than swallowed. A bare `pass` made a crashed
         # republisher indistinguishable from a successful no-op — the same
@@ -4321,10 +4337,12 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         st.session_state["_refresh_error"] = f"{type(_exc).__name__}: {_exc}"
         # Same reason as the outage path: never leave a fresh-stamped pre-trade budget.
         st.session_state["_new_position_budget_cache"] = None
+        st.session_state["_leverage_cache"] = None
         st.session_state["_group_cap_cache"] = None
         st.session_state["_corr_add_blocks_cache"] = None
         try:
-            _stamp_coord(["_new_position_budget_cache", "_group_cap_cache", "_corr_add_blocks_cache"])
+            _stamp_coord(["_new_position_budget_cache", "_leverage_cache", "_group_cap_cache",
+                          "_corr_add_blocks_cache"])
         except Exception:
             pass
         # R7 C11: a failed rebuild after a written trade still moved the book; bump so
@@ -10195,54 +10213,10 @@ if page == "🏠 Home":
                 st.session_state.get("_judgment_capture_failed"),
                 [judgment_opinion.CONCENTRATION_WITNESS])
 
-    # ── Leverage / margin AWARENESS (text-only — NEVER gates) ──────────────────
-    # Net capital = invested equity + signed net cash (negative cash = margin
-    # debit). Published for the 🔗 Risk Analysis leverage read + the 💰 Account
-    # note. "levered" only when the manually-seeded cash is known, fresh, and a
-    # true debit — fail-soft to not-levered otherwise (CLAUDE.md offline = None-ish
-    # calm default, no false alarm).
-    # `cash_seen` distinguishes "measured, no debt" from "never measured". Without
-    # it the default below is byte-identical for THREE different worlds — a
-    # genuinely unlevered book, a missing account_cash row, and a thrown read
-    # (the bare except swallows it) — because all three leave margin_debit at 0.0
-    # and stale at False. Consumers that merely STATE the leverage figure are
-    # unharmed by that, but any consumer which COLOURS or GRADES it would render
-    # an affirmative "unlevered" on zero evidence. Only a successfully PARSED
-    # balance sets this True; `stale` does not cover the gap, because a missing
-    # row never reaches the staleness branch at all.
-    _lev = {"levered": False, "margin_debit": 0.0, "net_capital": float(total_val),
-            "equity": float(total_val), "ratio": 1.0, "stale": False,
-            "cash_seen": False}
-    try:
-        _acct_cash = db.load_account_cash()
-        if _acct_cash and _acct_cash.get("updated_at"):
-            _cash_age_days = (pd.Timestamp.now(tz="UTC")
-                              - pd.to_datetime(_acct_cash["updated_at"], utc=True)).days
-            _lev["stale"] = _cash_age_days > ACCOUNT_CASH_STALE_DAYS
-        if _acct_cash:
-            _cash_bal = float(_acct_cash["cash_balance"])
-            _net_cap  = float(total_val) + _cash_bal
-            if _cash_bal < 0 and not _lev["stale"] and _net_cap > 0:
-                _lev.update({
-                    "levered":      True,
-                    "margin_debit": abs(_cash_bal),
-                    "net_capital":  _net_cap,
-                    "equity":       float(total_val),
-                    "ratio":        float(total_val) / _net_cap,
-                })
-                _lev["cash_seen"] = True
-            elif _cash_bal >= 0:
-                # A genuinely non-negative balance IS a measurement of "no debt".
-                _lev["cash_seen"] = True
-            # A NEGATIVE balance we could not resolve into a leverage figure
-            # (stale, or net capital <= 0 because the loan now exceeds the book)
-            # deliberately leaves cash_seen False. Granting it here would leave
-            # margin_debit at 0.0 and let a colour-coded consumer render an
-            # affirmative "no margin debt" on the single worst state a levered
-            # book can be in. Blocking review finding, 2026-08-28.
-    except Exception:
-        pass
-    st.session_state["_leverage_cache"] = _lev
+    # ── Leverage figure (the 💰 Account / 🧾 Summary / 🔗 Risk Analysis / Home caption relay) ──
+    # LeverageReadoutStaleCashMix: `_leverage_cache` is published below, right after F-255's net
+    # capital resolves, from the leverage LIMIT's own figures (`account_leverage`), never from
+    # journal MV + the raw synced cash.
 
     # Today's P&L — mark-to-market of CURRENTLY-HELD shares vs prior close.
     # SCOPE (surfaced in the metric label "(held)" + tooltip): this is a
@@ -10397,6 +10371,17 @@ if page == "🏠 Home":
     # the sizing uses. Both Brief builds and both budget postpasses below reuse it.
     _f255_nc = _effective_net_capital(total_val, port_df=port_df)
     _f255_net_cap, _f255_basis = _f255_nc["net"], _f255_nc["state"]
+    # LeverageReadoutStaleCashMix: the leverage figure every page relays is the leverage LIMIT's
+    # own (`reconciled_basis` over the same inputs as the budget postpass), published once per
+    # Home render; None = the limit couldn't measure leverage (consumers read "not verified").
+    try:
+        _lev_fig = account_leverage.read(
+            _effective_capital.reconciled_basis(_f255_nc["budget_inputs"], _budget_strict_trades(),
+                                                _today_et(), _now_et()),
+            _get_or_offline(_f255_nc["budget_inputs"], "cash_balance"))
+        st.session_state["_leverage_cache"] = account_leverage.leverage_cache(_lev_fig)
+    except Exception:
+        st.session_state["_leverage_cache"] = None
 
     _drift_verdict = None
     try:
@@ -12957,8 +12942,11 @@ if page == "🏠 Home":
     # this render; stale debit is worse than no claim, so suppress on stale too. Batch 1d: it
     # also states the leverage limit's decision on new-position sizes today
     # (`leverage_decision_text`, from the budget cache), never "awareness only".
-    _lev_h = st.session_state.get("_leverage_cache")
-    if _lev_h is not None and _lev_h.get("levered") and not _lev_h.get("stale"):
+    # LeverageReadoutStaleCashMix: a figure-only relay of the limit's own figure; None and a
+    # `{"called": True}` dict (net capital at or below zero: no figures) both read "no figure".
+    _lev_h = _get_or_offline(st.session_state, "_leverage_cache")
+    if isinstance(_lev_h, dict) and _lev_h.get("called") is False and _lev_h.get("levered") \
+            and not _lev_h.get("stale"):
         _home_notice("leverage", "caption")
         # st.caption renders markdown, and Streamlit turns a $...$ PAIR into
         # LaTeX math. This line carries TWO dollar figures, so unescaped they
@@ -12979,7 +12967,8 @@ if page == "🏠 Home":
             mask=bool(st.session_state.get("_privacy", True))).replace("$", "\\$")
         with _alert_ph_leverage.container():
             st.caption(
-                f"📐 Leveraged {_lev_h['ratio']:.2f}× — {_lev_debit} of margin debit against "
+                f"📐 Leveraged {leverage_limits.shown_text(_lev_h['ratio'], _lev_h.get('leverage_max'))}× "
+                f"— {_lev_debit} of margin debit against "
                 f"{_lev_net} of capital. {_lev_decision}"
             )
 
@@ -20211,7 +20200,7 @@ elif page == "🧾 Summary":
         else leverage_decision_text.NOT_BUILT
     )
     _sm_safety = summary_view.book_safety(
-        st.session_state.get("_leverage_cache"),
+        _get_or_offline(st.session_state, "_leverage_cache"),
         st.session_state.get("_broker_drift_cache"),
         maintenance_rate=MARGIN_MAINTENANCE_RATE,
         fragility_pullback_pct=FRAGILITY_PULLBACK_PCT,
@@ -20246,7 +20235,8 @@ elif page == "🧾 Summary":
         _sf1, _sf2, _sf3, _sf4 = st.columns(4)
         _sf1.metric(
             "Leverage",
-            f"{_sm_safety['leverage_x']:.2f}×" if _sm_safety["leverage_x"] is not None else "—",
+            (f"{leverage_limits.shown_text(_sm_safety['leverage_x'], _get_or_offline(_get_or_offline(st.session_state, '_leverage_cache'), 'leverage_max'))}×"
+             if _sm_safety["leverage_x"] is not None else "—"),
             help=_tip("Leverage"),
         )
         _sf2.metric(
@@ -23879,7 +23869,11 @@ elif page == "🔗 Risk Analysis":
         # limit, and this banner states its decision (batch 1d, `leverage_decision_text`).
         # Renders only when the seeded cash shows a real, fresh margin debit (see
         # _leverage_cache). "$" escaped as "\$" — Streamlit renders a $…$ pair as LaTeX.
-        _lev_c_raw = st.session_state.get("_leverage_cache")
+        # LeverageReadoutStaleCashMix: a figure-only relay of the limit's own figure. The raw
+        # cache goes to book_safety UNCHANGED (a `{"called": True}` dict reads red "Net capital at
+        # or below zero", as on 🧾 Summary); only the FIGURE branch below needs a dict whose
+        # `called` is False (a called dict carries no figures).
+        _lev_c_raw = _get_or_offline(st.session_state, "_leverage_cache")
         # book_safety() is the single tested classifier for "is this leverage
         # cache trustworthy" (None / stale / cash_seen=False all -> "unknown";
         # see memory project_leverage_cache_false_green) — reused here ONLY to
@@ -23892,7 +23886,9 @@ elif page == "🔗 Risk Analysis":
             maintenance_rate=MARGIN_MAINTENANCE_RATE,
             fragility_pullback_pct=FRAGILITY_PULLBACK_PCT,
         )
-        _lev_c = _lev_c_raw or {}
+        _lev_c_called = isinstance(_lev_c_raw, dict) and _lev_c_raw.get("called") is True
+        _lev_c = (_lev_c_raw if isinstance(_lev_c_raw, dict) and _lev_c_raw.get("called") is False
+                  else {})
         if _lev_c.get("levered"):
             _lv_ratio = _lev_c.get("ratio")
             _lv_eq    = _f(_lev_c.get("equity"), 0.0)
@@ -23908,14 +23904,14 @@ elif page == "🔗 Risk Analysis":
                         _lv_hit = float(_lv_sec.iloc[0]) * _lv_pb
                         # 2026-09-21 UX audit C2: this must divide by net capital
                         # (_lv_nc), never by _lv_eq -- `_leverage_cache`'s "equity"
-                        # key is the gross book value, not equity (the documented
-                        # footgun beta_repair.py's docstring warns about a few
-                        # hundred lines below). _lv_nc is already the correctly
-                        # resolved net-capital figure from THIS SAME cache
-                        # (app.py ~5093/5098, total_val + signed cash_balance),
-                        # so no fresh resolve_net_capital() call is needed here --
-                        # the enclosing `if _lev_c.get("levered")` block only
-                        # renders when that figure was freshly measured.
+                        # key is the gross STOCK value (the leverage limit's gross),
+                        # not equity (the documented footgun beta_repair.py's
+                        # docstring warns about a few hundred lines below). _lv_nc is
+                        # the limit's own net capital from THIS SAME cache
+                        # (`account_leverage.leverage_cache`), so no fresh
+                        # resolve_net_capital() call is needed here -- the enclosing
+                        # `if _lev_c.get("levered")` block only renders when that
+                        # figure was measured.
                         _lv_nc_pct = (_lv_hit / _lv_nc * 100) if _lv_nc > 0 else None
                         _lv_line = (
                             f" A −{abs(FRAGILITY_PULLBACK_PCT):.0f}% move on your largest sector "
@@ -23926,7 +23922,11 @@ elif page == "🔗 Risk Analysis":
                         # Dual-basis weight — the SECTOR_CEILING gate reads the first
                         # number below; the second is what that sector is actually
                         # worth against the capital you own. Awareness only.
-                        _lv_sec_wt_eq = (float(_lv_sec.iloc[0]) / _lv_eq * 100) if _lv_eq > 0 else None
+                        # LeverageReadoutStaleCashMix: the cache's "equity" is now the limit's
+                        # gross (Robinhood-based on a broker day), but the sector gate measures
+                        # the JOURNAL book: divide by the journal holdings' value.
+                        _lv_book = float(port_df["Market Value"].sum())
+                        _lv_sec_wt_eq = (float(_lv_sec.iloc[0]) / _lv_book * 100) if _lv_book > 0 else None
                         _lv_sec_wt_cap = _margin_mod.capital_basis_weight(float(_lv_sec.iloc[0]), _lv_nc)
                         if _lv_sec_wt_eq is not None and _lv_sec_wt_cap is not None:
                             _lv_line += (
@@ -23952,10 +23952,18 @@ elif page == "🔗 Risk Analysis":
                 f"**Leverage.** You're carrying a "
                 f"**{_m_dol(_lv_debit, md=True)} margin debit**: {_m_dol(_lv_eq, md=True)} of stock on "
                 f"**{_m_dol(_lv_nc, md=True)} of your own capital**"
-                + (f" (**{_lv_ratio:.2f}× leverage**)" if isinstance(_lv_ratio, (int, float)) else "")
+                + (f" (**{leverage_limits.shown_text(_lv_ratio, _lev_c.get('leverage_max'))}× leverage**)"
+                   if isinstance(_lv_ratio, (int, float)) else "")
                 + f".{_lv_line} {_lv_decision}",
                 icon="⚖️",
             )
+        elif _lev_c_called:
+            # The limit's own "called" (net capital at or below zero): state it, never the
+            # "not verified" caption below. book_safety's headline and the gate's why.
+            _lev_c_why = [r for r in _lev_safety["reasons"] if r != _lev_safety["headline"]]
+            st.error((f"🚨 **{_lev_safety['headline']}.**"
+                      + (f" {' '.join(_lev_c_why)}" if _lev_c_why else "")).replace("$", "\\$"),
+                     icon="⚖️")
         elif _lev_safety["level"] == "unknown":
             # Never verified / stale / cash balance not on file — the leverage
             # warning above CANNOT be trusted to have fired correctly, so say
@@ -47093,6 +47101,40 @@ elif page == "💰 Account":
 
         if _cash is not None and _have_pf:
             _render_portfolio_stale_banner(key_suffix="acct")
+            # LeverageReadoutStaleCashMix: every leverage / account-total / margin-call figure on
+            # this page is the leverage LIMIT's own (`reconciled_basis`, the same inputs Home sizes
+            # from), never journal MV + the raw synced cash: that mix reads LOW after a post-sync
+            # margin buy. Resolved ONCE here, above the tiles; each step has its own try so a
+            # failed one withholds its readouts (`read(None)` = UNMEASURED) and never the page.
+            try:
+                _bf_nc = _effective_net_capital(
+                    _equity, port_df=_acc_pdf, acct_rec=_acct)
+            except Exception:  # noqa: BLE001 - a readout must never break the page
+                _bf_nc = None
+            _bf_basis = None
+            _acct_rows = None
+            try:
+                _bf_basis = _effective_capital.reconciled_basis(
+                    _bf_nc["budget_inputs"], _budget_strict_trades(), _today_et(), _now_et())
+                _acct_rows = account_leverage.counted_rows(
+                    _bf_nc["budget_inputs"], _budget_strict_trades(), _bf_basis)
+            except Exception:  # noqa: BLE001
+                pass
+            _acct_fig = account_leverage.read(_bf_basis, _cash)
+            _acct_ok = _acct_fig["state"] == account_leverage.MEASURED
+            _acct_fmt = lambda v: _m(f"${v:,.0f}")   # noqa: E731 - the page's privacy mask
+            # A called day's one line: the journal-called case is `tuneup_decision.CALLED_TEXT`
+            # ("from your last cash entry"); a call from the lag correction or Robinhood's positions
+            # says the gate's own reason, with the same action clause.
+            if _acct_fig["state"] != account_leverage.CALLED:
+                _acct_called_txt = None
+            elif isinstance(_bf_nc, dict) and _bf_nc.get("state") == "called":
+                _acct_called_txt = tuneup_decision.CALLED_TEXT
+            else:
+                _acct_why = str(_acct_fig.get("why") or "net capital is at or below zero").strip().rstrip(".")
+                _acct_called_txt = (
+                    f"🚨 {_acct_why[:1].upper()}{_acct_why[1:]} — meet the margin call at Robinhood "
+                    "today. The app doesn't size a sale for it yet.")
             # 2026-09-25: a holding dropped from port_df (no_price_data etc.) is
             # completely excluded from the Market Value sum below -- NOT priced
             # at $0, just missing -- which understates _equity and can swing
@@ -47105,34 +47147,62 @@ elif page == "💰 Account":
             _pd_dropped_acct = getattr(_acc_pdf, "attrs", {}).get("dropped_holdings")
             if _pd_dropped_acct is None:
                 _pd_dropped_acct = []
-            if _pd_dropped_acct:
+            # A broker-sized day measures Robinhood's positions, which the missing holding doesn't
+            # touch: the note is about the journal figure only.
+            if _pd_dropped_acct and _acct_fig.get("source") != "broker":
                 _pd_acct_names = ", ".join(str(r.get("ticker", "?")) for r in _pd_dropped_acct)
                 _pd_acct_n = len(_pd_dropped_acct)
+                # Unmeasured: Total Account Value, Cash % and leverage show "—", so only the
+                # figure still shown (Invested Equity) is named.
+                _pd_acct_lead = (
+                    "Total Account Value, Cash %, and leverage below are " if _acct_ok
+                    else "Invested Equity below is ")
+                _pd_acct_tail = (
+                    "Do not use the four figures below to gauge real leverage until this clears."
+                    if _acct_ok else
+                    "Do not use it to gauge the holdings until this clears.")
                 st.warning(
-                    f"⚠️ **Total Account Value, Cash %, and leverage below are "
+                    f"⚠️ **{_pd_acct_lead}"
                     f"UNDERSTATED, not just imprecise** — {_pd_acct_n} holding"
                     f"{'s' if _pd_acct_n != 1 else ''} ({_pd_acct_names}) "
                     f"{'are' if _pd_acct_n != 1 else 'is'} completely missing from "
-                    "Invested Equity above, not priced at $0. Do not use the four "
-                    "figures below to gauge real leverage until this clears."
+                    "Invested Equity" + (" above" if _acct_ok else "") + ", not priced at $0. "
+                    + _pd_acct_tail
                 )
-            _total_acct = _equity + _cash
-            _cash_pct = (_cash / _total_acct * 100) if _total_acct > 0 else 0.0
-            _levered = _cash < 0   # negative net cash = a margin debit (borrowed)
+            # MEASURED: the limit's own gross / equity / cash. Otherwise the journal's holdings
+            # and the synced cash, with Total and Cash % withheld (never MV + synced cash).
+            if _acct_ok:
+                _t_invested, _t_total = _acct_fig["gross"], _acct_fig["equity"]
+                _t_cash, _t_debit = _acct_fig["cash"], _acct_fig["debit"]
+                _levered = _t_debit > 0   # a margin debit (borrowed)
+                _t_total_txt = _m(f"${_t_total:,.0f}")
+                _t_pct_txt = f"{_t_cash / _t_total * 100:.1f}%"
+            else:
+                _t_invested, _t_cash, _t_debit = _equity, _cash, 0.0
+                _levered = False
+                _t_total_txt = _t_pct_txt = "—"
             _ac1, _ac2, _ac3, _ac4 = st.columns(4)
-            _ac1.metric("Total Account Value", _m(f"${_total_acct:,.0f}"),
+            _ac1.metric("Total Account Value", _t_total_txt,
                         help="Invested equity + net cash (cash − any margin debit) = your net worth in the account.")
-            _ac2.metric("Invested Equity", _m(f"${_equity:,.0f}"),
+            _ac2.metric("Invested Equity", _m(f"${_t_invested:,.0f}"),
                         help=(
                             "Market value of all your holdings, including any shares bought on margin. This is\n"
                             "larger than Total Account Value whenever you carry a margin debit, because the debit\n"
                             "is money you owe: it counts against the account total but not against how much is\n"
                             "invested."
                         ))
-            _ac3.metric("Net Cash" if _levered else "Cash", _m(f"${_cash:,.0f}"),
+            _ac3.metric("Net Cash" if _t_cash < 0 else "Cash", _m(f"${_t_cash:,.0f}"),
                         help="Uninvested cash you own; NEGATIVE = a margin debit (you've borrowed to hold more stock than your cash covers).")
-            _ac4.metric("Cash % of Account", f"{_cash_pct:.1f}%",
+            _ac4.metric("Cash % of Account", _t_pct_txt,
                         help="Negative = you're net-levered (carrying a margin debit).")
+            # Not measured: one line in place of every figure the limit couldn't give (a called
+            # day is stated by the called text).
+            if _acct_called_txt is not None:
+                st.caption(_acct_called_txt)
+            else:
+                _acct_unm = account_leverage.unmeasured_line(_acct_fig)
+                if _acct_unm is not None:
+                    st.caption(_acct_unm.replace("$", "\\$"))
             if _acct.get("updated_at"):
                 # C5-2c: a floored row says the figure is SnapTrade's copy from its stamp; the
                 # exact pre-C5 line when `as_of_line` has nothing to add (never disappears).
@@ -47157,32 +47227,25 @@ elif page == "💰 Account":
                 _ac_chk = _cash_as_of.parse_check(_cash_as_of.decide(_acct))
                 _ac_floor = _ac_chk[1] if _ac_chk[0] == _cash_as_of.FLOORED else None
                 _acct_sets = sync_timing.account_cash_sets(
-                    st.session_state.get("trades_df"), _acct.get("updated_at"),
+                    _budget_strict_trades(), _acct.get("updated_at"),
                     floor_at=_ac_floor
                 )
-                if _acct_sets is not None and _acct_sets["certain_tickers"]:
-                    _acct_traded_since = _acct_sets["certain_tickers"]
-                    _acct_cash_delta_since = _acct_sets["certain_delta"]
-                    _acct_delta_clause = ""
-                    if _acct_cash_delta_since:
-                        _acct_delta_word = "more cash (less margin debit)" if _acct_cash_delta_since > 0 \
-                            else "less cash (more margin debit)"
-                        _acct_delta_clause = (
-                            f" — roughly **{_m(f'\\${abs(_acct_cash_delta_since):,.0f}')} {_acct_delta_word}** than "
-                            "shown above, from those trades"
-                        )
-                    st.caption(
-                        f"ℹ️ {len(_acct_traded_since)} ticker"
-                        f"{'s' if len(_acct_traded_since) != 1 else ''} traded since this sync "
-                        f"(**{', '.join(_acct_traded_since)}**)" + _acct_delta_clause
-                        + ". The figures above will catch up automatically at the next scheduled sync."
-                    )
+                # LeverageReadoutStaleCashMix: what the trades logged since the cash record did to
+                # Net Cash, and how the rows with no fill time are counted: the gate's own rows
+                # (`account_leverage.counted_rows`), the same figures the leverage limit sizes from.
+                _acct_since = account_leverage.since_sync_sentence(
+                    _acct_fig, _acct_rows, fmt_usd=_acct_fmt)
+                if _acct_since is not None:
+                    st.caption(_acct_since.replace("$", "\\$"))
+                _acct_unt = account_leverage.untimed_sentence(
+                    _acct_rows if _acct_ok else None, fmt_usd=_acct_fmt)
+                if _acct_unt is not None:
+                    st.caption(_acct_unt.replace("$", "\\$"))
+                _acct_brk = account_leverage.broker_source_sentence(
+                    _acct_fig, _equity, fmt_usd=_acct_fmt)
+                if _acct_brk is not None:
+                    st.caption(_acct_brk.replace("$", "\\$"))
                 if _acct_sets is not None:
-                    _acct_unk = sync_timing.account_cash_unknown_sentence(
-                        _acct_sets["unknown_tickers"], _acct_sets["unknown_delta"],
-                        lambda v: _m(f"${v:,.0f}"))
-                    if _acct_unk is not None:
-                        st.caption("ℹ️ " + _acct_unk.replace("$", "\\$"))
                     if _ac_floor is not None:
                         _ac_gap = _cash_as_of.gap_sentence(
                             _ac_floor, lambda v: _m(f"${v:,.0f}"),
@@ -47199,11 +47262,14 @@ elif page == "💰 Account":
             # sizing pages use, fed this page's _acct / _acc_pdf. No session_state
             # write; every decision is in broker_frame / broker_frame_view.
             try:
-                _bf_nc = _effective_net_capital(
-                    _equity, port_df=_acc_pdf, acct_rec=_acct)
+                # `_bf_nc` is None when its read failed above: the subscript raises and the
+                # except below says so (the readout is withheld, never the page).
                 _bf_frame = _bf_nc["frame"]
+                # shadow_lines compares Robinhood's equity with the RAW journal total (journal
+                # MV + synced cash): the only place that mix is wanted (adversarial 3).
+                _journal_total = _equity + _cash
                 _bf_view = _broker_frame_view.shadow_lines(
-                    _bf_frame, _total_acct,
+                    _bf_frame, _journal_total,
                     mask=st.session_state.get("_privacy", True),
                     cash_note=_acct.get("note"))
                 st.caption(_bf_view["caption"])
@@ -47216,8 +47282,6 @@ elif page == "💰 Account":
                 # C5-2c: what a frozen broker cash copy did to today's sizes, from the same basis
                 # Home sizes from (same strict trades, ET day and clock).
                 try:
-                    _bf_basis = _effective_capital.reconciled_basis(
-                        _bf_nc["budget_inputs"], _budget_strict_trades(), _today_et(), _now_et())
                     _bf_cf = _cash_as_of.floor_clause(
                         _bf_basis, mask=st.session_state.get("_privacy", True))
                     if _bf_cf is not None:
@@ -47234,139 +47298,132 @@ elif page == "💰 Account":
                            "here. 📈 Grow Today on 🏠 Home states today's sizes.")
             if _levered:
                 st.caption(
-                    f"⚖️ **Margin debit {_m(f'\\${abs(_cash):,.0f}')}** — you hold "
-                    f"{_m(f'\\${_equity:,.0f}')} of stock on "
-                    f"{_m(f'\\${_total_acct:,.0f}')} of your own money. Total value & growth correctly net out the "
+                    f"⚖️ **Margin debit {_m(f'\\${_t_debit:,.0f}')}** — you hold "
+                    f"{_m(f'\\${_t_invested:,.0f}')} of stock on "
+                    f"{_m(f'\\${_t_total:,.0f}')} of your own money. Total value & growth correctly net out the "
                     "loan; account-level concentration below runs HIGHER than equity weight because "
                     "leverage amplifies exposure relative to your own capital."
                 )
                 # ── Margin call-distance awareness panel ──────────────────────────
-                # Computed inline from this page's own fresh _cash/_equity/_total_acct
-                # (NOT from _leverage_cache, which is populated only by 🏠 Home's
-                # render path) — a session opening 💰 Account before Home would
-                # otherwise see this panel silently vanish with no explanation,
-                # directly under a caption that just said "you're levered"
-                # (2026-08-24 review finding).
-                _cash_stale = False
-                if _acct.get("updated_at"):
-                    _cash_age_days = (pd.Timestamp.now(tz="UTC")
-                                      - pd.to_datetime(_acct["updated_at"], utc=True)).days
-                    _cash_stale = _cash_age_days > ACCOUNT_CASH_STALE_DAYS
-                if _cash_stale:
-                    # 2026-09-21 UX audit I5: reuse the exact phrasing of this
-                    # page's own sibling caption a few hundred lines up
-                    # (🔗 Risk Analysis has the identical wording too) so the
-                    # same underlying state isn't worded three different ways.
-                    st.caption(
-                        "📐 Margin Call Distance withheld — your account's cash "
-                        f"balance is stale (> {ACCOUNT_CASH_STALE_DAYS}d old)."
+                # From the leverage limit's own figures (`_acct_fig`), computed on this page (NOT
+                # from _leverage_cache, which Home publishes): a session opening 💰 Account
+                # before Home would otherwise see this panel silently vanish. Staleness is the
+                # gate's own call: a stale cash record is an UNMEASURED figure, said above.
+                _md = _margin_mod.call_distance(
+                    stock_value=_t_invested,   # the limit's own stock value
+                    owner_equity=_t_total,     # capital the owner actually holds (the limit's equity)
+                    margin_debit=_t_debit,
+                    rate=MARGIN_MAINTENANCE_RATE,
+                )
+                if _md is not None:
+                    st.markdown("#### 📐 Margin Call Distance")
+                    _mg1, _mg2, _mg3 = st.columns(3)
+                    _mg1.metric(
+                        "Margin Cushion",
+                        _m(f"${_md['cushion']:,.0f}"),
+                        help=_tip("Margin Cushion"),
                     )
-                else:
-                    _lev_ratio = (_equity / _total_acct) if _total_acct > 0 else None
-                    _md = _margin_mod.call_distance(
-                        stock_value=_equity,       # total market value of holdings
-                        owner_equity=_total_acct,  # capital the owner actually holds
-                        margin_debit=abs(_cash),
-                        rate=MARGIN_MAINTENANCE_RATE,
+                    _mg2.metric(
+                        "Call Triggers At",
+                        f"{_md['call_distance_pct']:.1f}%",
+                        help=_tip("Margin Call Distance"),
                     )
-                    if _md is not None:
-                        st.markdown("#### 📐 Margin Call Distance")
-                        _mg1, _mg2, _mg3 = st.columns(3)
-                        _mg1.metric(
-                            "Margin Cushion",
-                            _m(f"${_md['cushion']:,.0f}"),
-                            help=_tip("Margin Cushion"),
+                    _mg3.metric(
+                        "Leverage",
+                        f"{leverage_limits.shown_text(_acct_fig['leverage'], _acct_fig['leverage_max'])}×",
+                        help=_tip("Leverage"),
+                    )
+                    if _md["in_call"]:
+                        st.error(
+                            "⚠️ You are at or past the estimated maintenance floor. "
+                            "Check Robinhood immediately."
                         )
-                        _mg2.metric(
-                            "Call Triggers At",
-                            f"{_md['call_distance_pct']:.1f}%",
-                            help=_tip("Margin Call Distance"),
+                    else:
+                        # Horizontal distance-to-call bar
+                        import plotly.graph_objects as _go_mg
+                        _frag = abs(FRAGILITY_PULLBACK_PCT)
+                        _call = abs(_md["call_distance_pct"])
+                        _axis_max = round(max(_frag, _call) * 1.35)
+                        _fig_mg = _go_mg.Figure()
+                        # Green zone — cushion
+                        _fig_mg.add_trace(_go_mg.Bar(
+                            x=[_call], y=[""], orientation="h",
+                            marker_color="#2ecc71", name="Cushion",
+                            showlegend=False,
+                        ))
+                        # Red zone — past the call
+                        _fig_mg.add_trace(_go_mg.Bar(
+                            x=[_axis_max - _call], y=[""], orientation="h",
+                            marker_color="#e74c3c", name="Call zone",
+                            showlegend=False,
+                        ))
+                        # Fragility scenario marker
+                        _fig_mg.add_vline(
+                            x=_frag,
+                            line_dash="dash", line_color="#ffffff", line_width=2,
+                            annotation_text=f"−{_frag:.0f}% fragility scenario",
+                            annotation_position="top right",
+                            annotation_font_color="#ffffff",
+                            annotation_bgcolor="rgba(0,0,0,0.45)",
                         )
-                        _mg3.metric(
-                            "Leverage",
-                            f"{_lev_ratio:.2f}×" if _lev_ratio is not None else "—",
-                            help=_tip("Leverage"),
+                        # "Now" marker — current position at 0% decline
+                        _fig_mg.add_annotation(
+                            x=0, y=0, xref="x", yref="paper",
+                            text="▶ Now",
+                            showarrow=False,
+                            xanchor="left", yanchor="middle",
+                            font=dict(color="#ffffff", size=11),
+                            bgcolor="rgba(0,0,0,0.5)",
                         )
-                        if _md["in_call"]:
-                            st.error(
-                                "⚠️ You are at or past the estimated maintenance floor. "
-                                "Check Robinhood immediately."
-                            )
-                        else:
-                            # Horizontal distance-to-call bar
-                            import plotly.graph_objects as _go_mg
-                            _frag = abs(FRAGILITY_PULLBACK_PCT)
-                            _call = abs(_md["call_distance_pct"])
-                            _axis_max = round(max(_frag, _call) * 1.35)
-                            _fig_mg = _go_mg.Figure()
-                            # Green zone — cushion
-                            _fig_mg.add_trace(_go_mg.Bar(
-                                x=[_call], y=[""], orientation="h",
-                                marker_color="#2ecc71", name="Cushion",
-                                showlegend=False,
-                            ))
-                            # Red zone — past the call
-                            _fig_mg.add_trace(_go_mg.Bar(
-                                x=[_axis_max - _call], y=[""], orientation="h",
-                                marker_color="#e74c3c", name="Call zone",
-                                showlegend=False,
-                            ))
-                            # Fragility scenario marker
-                            _fig_mg.add_vline(
-                                x=_frag,
-                                line_dash="dash", line_color="#ffffff", line_width=2,
-                                annotation_text=f"−{_frag:.0f}% fragility scenario",
-                                annotation_position="top right",
-                                annotation_font_color="#ffffff",
-                                annotation_bgcolor="rgba(0,0,0,0.45)",
-                            )
-                            # "Now" marker — current position at 0% decline
-                            _fig_mg.add_annotation(
-                                x=0, y=0, xref="x", yref="paper",
-                                text="▶ Now",
-                                showarrow=False,
-                                xanchor="left", yanchor="middle",
-                                font=dict(color="#ffffff", size=11),
-                                bgcolor="rgba(0,0,0,0.5)",
-                            )
-                            _fig_mg.update_layout(
-                                barmode="stack",
-                                xaxis=dict(
-                                    title="Book decline (%)",
-                                    range=[0, _axis_max],
-                                    ticksuffix="%",
-                                ),
-                                yaxis=dict(visible=False),
-                                height=120,
-                                margin=dict(l=0, r=10, t=10, b=30),
-                                paper_bgcolor="rgba(0,0,0,0)",
-                                plot_bgcolor="rgba(0,0,0,0)",
-                                font_color="#ccc",
-                            )
-                            st.plotly_chart(_fig_mg, width="stretch")
-                            st.caption(
-                                "**How to read:** You are at ▶ Now (0% decline). "
-                                "The green zone is your runway — how far the book can fall before a call. "
-                                "The red zone is past the call floor. "
-                                "The dashed line is the app's standard −10% fragility scenario; "
-                                "when it sits in red, that pullback would breach your threshold before it bottoms."
-                            )
+                        _fig_mg.update_layout(
+                            barmode="stack",
+                            xaxis=dict(
+                                title="Book decline (%)",
+                                range=[0, _axis_max],
+                                ticksuffix="%",
+                            ),
+                            yaxis=dict(visible=False),
+                            height=120,
+                            margin=dict(l=0, r=10, t=10, b=30),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            font_color="#ccc",
+                        )
+                        st.plotly_chart(_fig_mg, width="stretch")
                         st.caption(
-                            f"Estimated at the standard {MARGIN_MAINTENANCE_RATE*100:.0f}% maintenance rate — "
-                            "Robinhood raises this on volatile or concentrated names, so your actual "
-                            "call threshold may be closer than shown. Awareness only — never blocks a trade."
+                            "**How to read:** You are at ▶ Now (0% decline). "
+                            "The green zone is your runway — how far the book can fall before a call. "
+                            "The red zone is past the call floor. "
+                            "The dashed line is the app's standard −10% fragility scenario; "
+                            "when it sits in red, that pullback would breach your threshold before it bottoms."
                         )
+                    # The leverage limit's decision on new-position sizes, the same relay Home / Risk
+                    # Analysis / Summary state (one voice); `$` escaped (st.caption renders `$...$`).
+                    _acct_decision = leverage_decision_text.decision_text(
+                        _get_or_offline(st.session_state, "_new_position_budget_cache"),
+                        _today_et().isoformat(), mask=bool(_acct_priv)).replace("$", "\\$")
+                    st.caption(
+                        f"Estimated at the standard {MARGIN_MAINTENANCE_RATE*100:.0f}% maintenance rate — "
+                        "Robinhood raises this on volatile or concentrated names, so your actual "
+                        "call threshold may be closer than shown. " + _acct_decision
+                    )
 
             # F-255: held positions already over the SEPARATE net-capital cap —
             # awareness only, never feeds risk_advisor/exit_advisor or any
             # session_state publish. Existing holdings predate the cap and are not
-            # flagged for any forced trim/exit; short-circuits to None (banner
-            # hidden) whenever unlevered or cash is stale, since `_cash_stale` is
-            # only ever assigned inside the `if _levered:` block above.
-            _f255_net_cap_for_holdings = _total_acct if (_levered and not _cash_stale) else None
+            # flagged for any forced trim/exit. The denominator is F-255's OWN net capital
+            # (`_bf_nc["net"]` / `["state"]`: the sizing cap's denominator, margin.resolve_net_capital
+            # tightened to Robinhood's positions), not the leverage limit's equity: None unless
+            # the state is "levered" (unlevered, stale and called all read "can't evaluate").
+            _f255_net_cap_for_holdings = (
+                _bf_nc["net"] if (isinstance(_bf_nc, dict) and _bf_nc.get("state") == "levered")
+                else None)
             _f255_over_cap = _margin_mod.held_over_capital_cap(
                 _acc_pdf, _f255_net_cap_for_holdings, NET_CAPITAL_POSITION_CAP_PCT
             )
+            if _bf_nc is None and _cash < 0:
+                st.caption("📐 Positions over your net-capital cap withheld: the net capital check "
+                           "couldn't run here. 📈 Grow Today on 🏠 Home states today's sizes.")
             if _f255_over_cap:
                 st.markdown("#### 📐 Positions Over Your Net-Capital Cap")
                 st.caption(
@@ -47382,17 +47439,28 @@ elif page == "💰 Account":
                         f"{_f255_row['capital_pct']:.0f}% of your net capital"
                     )
 
-            if _total_acct > 0:
+            if _have_pf:
                 _conc = _acc_pdf[["Ticker", "Market Value", "Weight (%)"]].copy()
-                _conc["Account Wt (%)"] = (_conc["Market Value"] / _total_acct * 100).round(1)
+                # Account Wt (%): over the leverage limit's own account total, only when it measured
+                # one (LeverageReadoutStaleCashMix); otherwise withheld, with the one-line why.
+                _conc_cols = ["Ticker", "Holdings Wt (%)"]
+                if _acct_ok:
+                    _conc["Account Wt (%)"] = (_conc["Market Value"] / _t_total * 100).round(1)
+                    _conc_cols.append("Account Wt (%)")
                 _conc = (
                     _conc.rename(columns={"Weight (%)": "Holdings Wt (%)"})
-                    .sort_values("Account Wt (%)", ascending=False)
+                    .sort_values(_conc_cols[-1], ascending=False)
                 )
                 with st.expander("Per-position concentration breakdown", expanded=False):
+                    if not _acct_ok:
+                        # one 📐 (unmeasured_line carries its own icon)
+                        st.caption("📐 Account Wt (%) withheld: " + (
+                            _acct_called_txt if _acct_called_txt is not None
+                            else (account_leverage.unmeasured_line(_acct_fig) or "")
+                        ).replace("📐 ", "", 1).replace("$", "\\$"))
                     st.caption(
                         "True concentration — each position measured two ways: as % of your "
-                        "**whole account** (holdings + net cash, so a margin debit reduces it), "
+                        "**whole account** (the account total the leverage limit measures, net of any margin debit), "
                         "and as % of your **holdings alone**. The second is what the "
                         "concentration **gates measure** — % of total holdings at market value, "
                         "margin-bought shares included, cash and margin debit excluded"
@@ -47403,7 +47471,7 @@ elif page == "💰 Account":
                         "surfaced separately as an **awareness** signal (🔗 Risk Analysis), never a gate."
                     )
                     st.dataframe(
-                        _conc[["Ticker", "Holdings Wt (%)", "Account Wt (%)"]],
+                        _conc[_conc_cols],
                         hide_index=True, width='stretch',
                     )
                     if "Sector" in _acc_pdf.columns:
@@ -47414,12 +47482,15 @@ elif page == "💰 Account":
                         _sec_conc["Holdings Wt (%)"] = (
                             _sec_conc["Market Value"] / _equity * 100
                         ).round(1) if _equity > 0 else None
-                        _sec_conc["Account Wt (%)"] = (
-                            _sec_conc["Market Value"] / _total_acct * 100
-                        ).round(1)
+                        _sec_cols = ["Sector", "Holdings Wt (%)"]
+                        if _acct_ok:
+                            _sec_conc["Account Wt (%)"] = (
+                                _sec_conc["Market Value"] / _t_total * 100
+                            ).round(1)
+                            _sec_cols.append("Account Wt (%)")
                         st.caption("Sector-level, same two bases — this is the basis the 35% sector cap reads (Holdings Wt):")
                         st.dataframe(
-                            _sec_conc[["Sector", "Holdings Wt (%)", "Account Wt (%)"]],
+                            _sec_conc[_sec_cols],
                             hide_index=True, width='stretch',
                         )
         elif _cash is not None and not _have_pf:

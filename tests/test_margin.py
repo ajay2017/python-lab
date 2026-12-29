@@ -338,6 +338,9 @@ _GATE_MODULES = [
     "stock_analyzer.cash_as_of",
     # batch 1d (2026-12-20): the leverage limit's decision stated in words (decision-bearing, pure)
     "stock_analyzer.leverage_decision_text",
+    # LeverageReadoutStaleCashMix (2026-12-28): the one reader of the leverage / account-total /
+    # margin-call figures (decision-bearing, pure); reads the limit's result, never `margin`
+    "stock_analyzer.account_leverage",
 ]
 
 

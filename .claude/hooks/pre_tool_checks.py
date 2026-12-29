@@ -1952,6 +1952,10 @@ _GATE_FILES = {
     # and 🔗 Risk Analysis, always with "no trim for leverage"; a wrong call says sizes are not
     # held when they are, or the reverse. It must never compare against the limit itself.
     "stock_analyzer/leverage_decision_text.py",
+    # LeverageReadoutStaleCashMix (2026-12-28): the ONE reader of the account's leverage,
+    # account-total and margin-call figures (the leverage limit's own, never journal MV + the raw
+    # synced cash); a wrong figure reads leverage LOW after a margin buy.
+    "stock_analyzer/account_leverage.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

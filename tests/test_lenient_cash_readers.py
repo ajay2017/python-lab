@@ -112,8 +112,10 @@ def test_save_account_cash_refuses_non_finite(monkeypatch, bad):
 # ── 4. app.py wiring pins ────────────────────────────────────────────────────
 
 def test_only_the_home_reader_keeps_the_lenient_loader():
+    # LeverageReadoutStaleCashMix: Home's `_leverage_cache` publish was the last lenient reader;
+    # it now relays the leverage limit's own figures, so no page keeps the lenient loader.
     stripped = _APP.replace("`db.load_account_cash()`", "")
-    assert stripped.count("db.load_account_cash()") == 1
+    assert stripped.count("db.load_account_cash()") == 0
     assert "_me_db.load_account_cash()" not in _APP
 
 

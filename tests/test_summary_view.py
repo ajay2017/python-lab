@@ -157,6 +157,49 @@ def test_legacy_cache_without_cash_seen_key_is_unknown():
     assert _safety(legacy)["level"] == "unknown"
 
 
+# ─── book_safety: LeverageReadoutStaleCashMix (the limit's own "called" + drift while unknown) ──
+
+def test_called_dict_is_red_net_capital_at_or_below_zero():
+    out = _safety({"called": True, "why": "Net capital at or below zero (cash entry)."})
+    assert out["level"] == "red"
+    assert out["headline"] == "Net capital at or below zero"
+    assert out["reasons"] == ["Net capital at or below zero (cash entry)."]
+    assert out["leverage_x"] is None
+
+
+@pytest.mark.parametrize("why", [None, "", "   ", 5])
+def test_called_dict_without_a_usable_why_uses_the_default_reason(why):
+    out = _safety({"called": True, "why": why})
+    assert out["level"] == "red"
+    assert out["reasons"] == ["Net capital at or below zero"]
+
+
+def test_called_dict_is_red_ahead_of_the_stale_check():
+    out = _safety({"called": True, "why": "x", "stale": True})
+    assert out["level"] == "red"
+
+
+def test_drift_red_shows_while_the_leverage_cache_is_none():
+    out = _safety(None, drift={"state": "drift"})
+    assert out["level"] == "red"
+    assert out["headline"] == "Broker position drift"
+    assert out["reasons"] == ["Broker reports position drift"]
+    assert out["leverage_x"] is None
+
+
+def test_drift_red_shows_while_the_leverage_figure_is_stale():
+    out = _safety(_lev(debit=0, equity=24503, net_capital=24503, stale=True),
+                  drift={"state": "drift"})
+    assert out["level"] == "red"
+
+
+def test_none_alone_is_still_unknown_and_a_clean_drift_does_not_change_it():
+    assert _safety(None)["level"] == "unknown"
+    assert _safety(None, drift={"state": "in_sync"})["level"] == "unknown"
+    assert _safety(_lev(debit=0, equity=1, net_capital=1, stale=True),
+                   drift={"state": "in_sync"})["level"] == "unknown"
+
+
 # ─── book_safety: levered classification ─────────────────────────────────────
 
 def test_in_call_is_red():

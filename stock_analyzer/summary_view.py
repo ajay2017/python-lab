@@ -135,15 +135,35 @@ def book_safety(
             # "unknown", "none"+no_holdings, and any state added later.
             base["drift_state"] = "not_checked"
 
+    # Broker drift is an independent red leg: it must still show while the leverage figure is
+    # unknown / stale (LeverageReadoutStaleCashMix: a drift red was lost with the cache None).
+    _drift_red = base["drift_state"] == "drift"
+
+    def _drift_only() -> dict:
+        if _drift_red:
+            base["level"] = "red"
+            base["headline"] = "Broker position drift"
+            base["reasons"] = ["Broker reports position drift"]
+        return base
+
     # ── Leverage unknown / not loaded ─────────────────────────────────────────
     if leverage is None:
-        return base  # level stays "unknown"
+        return _drift_only()  # level stays "unknown" unless drift is red
+
+    # ── Net capital at or below zero: the limit's own "called" (no figure) ────
+    if leverage.get("called"):
+        _why = leverage.get("why")
+        base["level"] = "red"
+        base["headline"] = "Net capital at or below zero"
+        base["reasons"] = [_why.strip() if isinstance(_why, str) and _why.strip()
+                           else "Net capital at or below zero"]
+        return base
 
     # ── Stale debit data → unknown (same posture as unloaded) ─────────────────
     if leverage.get("stale"):
         base["headline"] = "Leverage figure is out of date"
         base["reasons"] = ["Margin debit data is stale — revisit 🏠 Home to refresh"]
-        return base  # level stays "unknown"
+        return _drift_only()  # level stays "unknown" unless drift is red
 
     # ── Leverage ratio (for display) ──────────────────────────────────────────
     if leverage.get("ratio") is not None:
@@ -158,14 +178,13 @@ def book_safety(
     except (TypeError, ValueError):
         margin_debit = 0.0
 
-    # Broker drift is an INDEPENDENT red leg — it says the app's share counts
-    # disagree with the broker, which is true regardless of how the book is
-    # financed. Evaluated HERE, before the unlevered early-return, so the same
-    # drift fact cannot render red on a levered book and green on an unlevered
-    # one. (Blocking review finding 2026-08-28: it was previously only reached
-    # on the levered path, so an unlevered book with live drift showed a green
-    # strip containing a "⚠ Drift" tile — the colour contradicting its own cell.)
-    _drift_red = base["drift_state"] == "drift"
+    # Broker drift (`_drift_red`, evaluated above) is an INDEPENDENT red leg — it says the app's
+    # share counts disagree with the broker, which is true regardless of how the book is
+    # financed. It is applied BEFORE the unlevered early-return, so the same drift fact cannot
+    # render red on a levered book and green on an unlevered one. (Blocking review finding
+    # 2026-08-28: it was previously only reached on the levered path, so an unlevered book with
+    # live drift showed a green strip containing a "⚠ Drift" tile — the colour contradicting
+    # its own cell.)
 
     # ── Unlevered book → green, but ONLY on a measured cash balance ───────────
     # `margin_debit == 0` is ALSO what a missing account_cash row and a thrown

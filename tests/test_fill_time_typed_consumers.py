@@ -691,7 +691,10 @@ _APP = (_ROOT / "app.py").read_text(encoding="utf-8")
 
 def test_app_wires_the_account_caption_through_sync_timing_only():
     assert "sync_timing.account_cash_sets(" in _APP
-    assert "sync_timing.account_cash_unknown_sentence(" in _APP
+    # LeverageReadoutStaleCashMix: the unknown-time sentence is `account_leverage.untimed_sentence`
+    # over the gate's own counted rows now (the old hedge "may already include it" is gone)
+    assert "sync_timing.account_cash_unknown_sentence(" not in _APP
+    assert "account_leverage.untimed_sentence(" in _APP
     # the old inline raw comparison is gone from the caption block
     assert "_acct_traded_since = broker_sync.tickers_traded_since(" not in _APP
     assert "_ts_acct > _cap_acct" not in _APP
@@ -703,10 +706,13 @@ def test_app_renders_the_capital_vs_margin_note_and_the_three_budget_captions():
 
 
 def test_app_escapes_dollars_in_every_new_caption():
-    for name in ("_bu", "_an_bu", "_wl_bu", "_acct_unk"):
+    for name in ("_bu", "_an_bu", "_wl_bu", "_acct_unt", "_acct_since", "_acct_brk"):
         assert f'{name}.replace("$", "\\\\$")' in _APP, name
 
 
 def test_app_masks_the_account_unknown_amount_and_drops_the_dead_import():
-    assert 'lambda v: _m(f"${v:,.0f}"))' in _APP
+    # LeverageReadoutStaleCashMix: the page's mask is `_acct_fmt` (the same `_m(f"${v:,.0f}")`
+    # lambda the floor gap sentence uses), passed as `fmt_usd` to every account_leverage sentence
+    assert 'lambda v: _m(f"${v:,.0f}")' in _APP
+    assert _APP.count("fmt_usd=_acct_fmt") == 3
     assert "today_trade_cash_delta" not in _APP

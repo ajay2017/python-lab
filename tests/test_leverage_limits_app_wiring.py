@@ -39,7 +39,8 @@ def _kw(call: ast.Call, name: str):
 
 def test_every_decision_text_call_passes_a_mask_keyword():
     calls = _calls("leverage_decision_text", "decision_text")
-    assert len(calls) == 3, "Home caption + Risk Analysis banner + Summary Book Safety (U2)"
+    # + 💰 Account by LeverageReadoutStaleCashMix (adversarial 6: one voice, the same relay)
+    assert len(calls) == 4, "Home caption + Risk Analysis banner + Summary Book Safety (U2) + Account"
     for c in calls:
         assert _kw(c, "mask") is not None
 
@@ -79,7 +80,10 @@ def test_risk_analysis_banner_tone_comes_from_holds_buys():
     assert ("Margin amplifies a drawdown against the capital you "
             "actually own") not in src
     assert "Margin amplifies" not in src
-    assert "× leverage**)" in src and ":.2f}× leverage**" in src
+    # LeverageReadoutStaleCashMix: the ratio prints through leverage_limits.shown_text (never :.2f,
+    # which can print a figure on the wrong side of the limit)
+    assert "× leverage**)" in src and "shown_text(_lv_ratio, _lev_c.get('leverage_max'))}× leverage**" in src
+    assert ":.2f}× leverage**" not in src
 
 
 def test_app_py_carries_no_stopgap_token_at_all():

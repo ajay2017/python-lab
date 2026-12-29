@@ -191,8 +191,9 @@ def _decision_calls(tree):
             and isinstance(n.func.value, ast.Name) and n.func.value.id == "leverage_decision_text"]
 
 
-def test_decision_text_is_called_three_times_in_app():
-    assert len(_decision_calls(shared_tree(APP_PY))) == 3, "Home + Risk Analysis + Summary"
+def test_decision_text_is_called_four_times_in_app():
+    # + 💰 Account by LeverageReadoutStaleCashMix (adversarial 6: one voice, the same relay)
+    assert len(_decision_calls(shared_tree(APP_PY))) == 4, "Home + Risk Analysis + Summary + Account"
 
 
 def _summary_ast():

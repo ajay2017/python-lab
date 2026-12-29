@@ -313,8 +313,11 @@ def test_account_readout_uses_the_helper_frame_not_its_own_read():
     kw = {k.arg: ast.unparse(k.value) for k in call.keywords}
     assert [ast.unparse(a) for a in call.args] == ["_equity"]
     assert kw == {"port_df": "_acc_pdf", "acct_rec": "_acct"}
+    # LeverageReadoutStaleCashMix: `_bf_nc` is resolved once above the tiles (own try), then read by
+    # the net capital check below
     assert ('_bf_nc = _effective_net_capital(\n                    _equity, port_df=_acc_pdf, acct_rec=_acct)\n'
-            '                _bf_frame = _bf_nc["frame"]') in _APP
+            '            except Exception:') in _APP
+    assert '_bf_frame = _bf_nc["frame"]' in _APP
 
 
 def test_cash_note_form_uses_the_view_helpers_at_both_saves():

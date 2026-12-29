@@ -1291,4 +1291,4 @@ def test_research_report_is_a_gate_file():
     sys.path.insert(0, str(_ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/research_report.py" in p._GATE_FILES
-    assert len(p._GATE_FILES) == 260   # 258 + pick_order.py + group_restamp.py (PickZoneGuardEmailOnly / GroupReReadAfterTrade); 257 + report_chart.py (A8 C3); 256 + ask_room_links.py (C4g); 255 + research_report_html.py (A8 C2-2b)
+    assert len(p._GATE_FILES) == 261   # 260 + account_leverage.py (LeverageReadoutStaleCashMix); 258 + pick_order.py + group_restamp.py (PickZoneGuardEmailOnly / GroupReReadAfterTrade); 257 + report_chart.py (A8 C3); 256 + ask_room_links.py (C4g); 255 + research_report_html.py (A8 C2-2b)
