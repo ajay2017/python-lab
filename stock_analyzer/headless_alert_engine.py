@@ -2469,7 +2469,9 @@ def compute_watchlist_entries(
     # Each row also records what the lane CALLED (`lane_call` / `email_call`, the same value: the cron
     # writes both): `watchlist_lane_call.capture_lane_call` over the engine's own eligibility reads and
     # the SAME `email_gate` on the SAME Grow dict the cron's C5a filter uses, so the tag and the email
-    # can't disagree. Scope is unchanged (same rows, same count). A row the 📋 Watchlist page wrote
+    # can't disagree. A clear name already Ready yesterday (`prior_tickers`, read ABOVE) is tagged
+    # `still_ready`, not `buy`: only new entries are sized, so tomorrow's no-size rule must not read it as
+    # unsized (CaptureBuyUnsizedSeen). Scope is unchanged (same rows, same count). A row the 📋 Watchlist page wrote
     # first keeps its other columns (first writer wins) and gets the cron's email_call from a
     # column-scoped, upgrade-only UPDATE after the save (it also runs at the EDT 10:45 slot).
     _capture_error: "str | None" = None
@@ -2493,7 +2495,8 @@ def compute_watchlist_entries(
                     _ltk, held=held_set, scanner_go=scanner_go,
                     protective_ok=not protective_check_failed, protective=protective_tickers,
                     sold_ok=sold_today is not None, sold=sold_today or set(),
-                    prior_ok=prior_tickers is not None, gate=_gate_for_tag, grow=_grow_for_tag)
+                    prior_ok=prior_tickers is not None, gate=_gate_for_tag, grow=_grow_for_tag,
+                    prior_seen=prior_tickers)
         except Exception:
             _lane_calls = {}        # every row reads grow_unread: a post-ship row is never NULL
             _lane_call_untagged = True     # ...but say so: tomorrow's diff reads them as not called

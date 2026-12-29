@@ -61,7 +61,7 @@ def test_every_value_has_both_classes():
         assert d in (wlc.DB_SEEN, wlc.DB_NOT_CALLED, wlc.DB_PAGE), v
         assert g in (wlc.GRADE_CALL, wlc.GRADE_NOT_CALL, wlc.GRADE_HELD, wlc.GRADE_COVERAGE), v
     assert set(wlc.CLASSES) == {
-        "buy", "scanner_go", "held", "protective", "sold_today", "grow_day_held", "grow_vetoed",
+        "buy", "still_ready", "scanner_go", "held", "protective", "sold_today", "grow_day_held", "grow_vetoed",
         "grow_abstained", "grow_unread", "unchecked", "page_buy", "page_not_buy", "page_no_decision"}
 
 
@@ -74,6 +74,18 @@ def test_held_protective_sold_today_are_seen_but_not_calls():
 def test_scanner_go_and_buy_are_seen_and_calls():
     for v in ("buy", "scanner_go"):
         assert (wlc.db_class(v), wlc.grade_class(v)) == (wlc.DB_SEEN, wlc.GRADE_CALL)
+
+
+def test_still_ready_is_seen_and_a_call_but_not_an_upgrade_target():
+    """CaptureBuyUnsizedSeen fix round: a name already Ready yesterday is tagged `still_ready` (never sized
+    today, so the no-size rule must not apply to it). It is NOT an upgrade target: a name vetoed at 09:45 and
+    Still Ready-clear at 10:45 was carried by no email, so it stays not called."""
+    assert wlc.STILL_READY == "still_ready"
+    assert (wlc.db_class("still_ready"), wlc.grade_class("still_ready")) == (wlc.DB_SEEN, wlc.GRADE_CALL)
+    assert "still_ready" in wlc.CRON_VALUES and "still_ready" in wlc.SEEN_VALUES
+    assert "still_ready" not in wlc.PAGE_VALUES and "still_ready" not in wlc.NOT_CALLED_VALUES
+    assert "still_ready" not in wlc.UPGRADE_TARGET_VALUES
+    assert wlc.email_call_for(" Still_Ready ") == "still_ready"
 
 
 def test_the_two_axes_for_every_grow_value():
@@ -299,7 +311,9 @@ def test_prior_called_none_when_the_recs_read_failed():
 
 @pytest.mark.parametrize("tag", ["buy", "scanner_go", "held", "protective", "sold_today"])
 def test_seen_tags_are_seen(tag):
-    r = _pc([{"ticker": "NVDA", "email_call": tag, "lane_call": tag}])
+    # `buy` is seen only with an allocation since CaptureBuyUnsizedSeen (flipped on purpose, 2026-12-29)
+    allocs = {"NVDA": {"source": "scan:watchlist"}} if tag == "buy" else {}
+    r = _pc([{"ticker": "NVDA", "email_call": tag, "lane_call": tag}], allocs=allocs)
     assert r["tickers"] == {"NVDA"} and r["not_called"] == []
 
 
@@ -356,7 +370,9 @@ def test_a_page_only_row_reads_not_called_and_other_lane_values_read_seen():
 
 
 def test_the_crons_email_call_wins_over_a_page_lane_call():
-    r = _pc([{"ticker": "NVDA", "email_call": "buy", "lane_call": "page_not_buy"}])
+    # (a `buy` is seen only with an allocation since CaptureBuyUnsizedSeen: flipped on purpose, 2026-12-29)
+    r = _pc([{"ticker": "NVDA", "email_call": "buy", "lane_call": "page_not_buy"}],
+            allocs={"NVDA": {"source": "scan:morning"}})
     assert r["tickers"] == {"NVDA"}
     r = _pc([{"ticker": "NVDA", "email_call": "grow_vetoed", "lane_call": "page_buy"}])
     assert r["tickers"] == set()
@@ -422,6 +438,147 @@ def test_allocations_unread_degrades_to_every_enter_now_name_seen():
 
 def test_a_readable_empty_allocations_map_is_not_degraded():
     assert _pc([{"ticker": "NVDA", "email_call": "buy", "lane_call": "buy"}])["degraded"] is False
+
+
+# ── CaptureBuyUnsizedSeen (2026-12-29): a `buy` tag counts as called only when that day's allocations
+# sized the name. The capture tags a name `buy` before the budget runs, so a name shown without a size
+# (leverage hold, day budget used up, budget unreadable, sizing failed) was not called.
+
+_BUY = {"email_call": "buy", "lane_call": "buy"}
+
+
+@pytest.mark.parametrize("alloc", [
+    {"source": "scan:watchlist", "released_at": None},
+    {"source": "scan:watchlist", "released_at": "2026-09-09T15:00:00+00:00"},
+    {"source": "scan:morning"},
+    {"source": "intraday"},
+    {"source": None},
+])
+def test_a_buy_row_with_an_allocation_under_any_source_is_seen(alloc):
+    r = _pc([{"ticker": "NVDA", **_BUY}], allocs={"NVDA": alloc})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == [] and r["degraded"] is False
+
+
+def test_a_buy_row_with_no_allocation_is_not_called_with_why_no_size():
+    r = _pc([{"ticker": "NVDA", **_BUY}], allocs={"AMD": {"source": "scan:morning"}})
+    assert r["tickers"] == set()
+    assert r["not_called"] == [{"ticker": "NVDA", "lane_call": "buy", "why": "no size"}]
+
+
+def test_an_empty_allocations_map_makes_every_buy_row_not_called():
+    r = _pc([{"ticker": "NVDA", **_BUY}, {"ticker": "AMD", **_BUY}], allocs={})
+    assert r["tickers"] == set() and r["degraded"] is False
+    assert r["not_called"] == [{"ticker": "AMD", "lane_call": "buy", "why": "no size"},
+                               {"ticker": "NVDA", "lane_call": "buy", "why": "no size"}]
+
+
+@pytest.mark.parametrize("tag", ["scanner_go", "held", "protective", "sold_today"])
+def test_the_other_seen_tags_stay_seen_with_no_allocation(tag):
+    r = _pc([{"ticker": "NVDA", "email_call": tag, "lane_call": tag}], allocs={})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+
+
+def test_other_not_called_entries_carry_no_why_key():
+    r = _pc([{"ticker": "NVDA", "email_call": "grow_vetoed", "lane_call": "grow_vetoed"}], allocs={})
+    assert r["not_called"] == [{"ticker": "NVDA", "lane_call": "grow_vetoed"}]
+
+
+def test_a_buy_row_that_is_already_held_is_seen_with_no_allocation():
+    r = _pc([{"ticker": "NVDA", **_BUY, "already_held": True}], allocs={})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+
+
+def test_an_untagged_legacy_row_is_still_seen_with_no_allocation():
+    r = _pc([{"ticker": "NVDA", "email_call": None, "lane_call": None}], allocs={})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+
+
+def test_a_buy_row_on_an_unread_allocations_map_is_seen_degraded():
+    for allocs, kw in ((None, {}), ({}, {"allocs_ok": False}), ("junk", {})):
+        r = wlc.prior_called(_df([{"ticker": "NVDA", **_BUY}]), allocs, **kw)
+        assert r == {"tickers": {"NVDA"}, "not_called": [], "unknown": [], "degraded": True}
+
+
+def test_the_buy_allocation_match_normalizes_case_and_space_like_the_guard():
+    r = _pc([{"ticker": " nvda ", **_BUY}], allocs={"NVDA": {"source": "scan:morning"}})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+    r = _pc([{"ticker": "NVDA", **_BUY}], allocs={" nvda ": {"source": "intraday"}})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+
+
+def test_a_name_with_a_buy_row_and_a_watchlist_allocation_stays_seen_via_the_guard():
+    # a malformed allocation value (not a dict) still counts as a present key: the name was sized
+    r = _pc([{"ticker": "NVDA", **_BUY}], allocs={"NVDA": None})
+    assert r["tickers"] == {"NVDA"} and r["not_called"] == []
+
+
+def test_d_b_log_line_marks_a_no_size_buy():
+    nc = [{"ticker": "X", "lane_call": "buy", "why": "no size"},
+          {"ticker": "Y", "lane_call": "grow_vetoed"}]
+    assert wlc.d_b_log_line(nc, []) == (
+        "watchlist D-B: new today because yesterday's email did not call them: "
+        "X (buy, no size), Y (grow_vetoed)")
+    assert wlc.d_b_log_line(nc, [], today_new=["x"]) == (
+        "watchlist D-B: new today because yesterday's email did not call them: X (buy, no size)")
+    assert wlc.d_b_log_line(nc, [], today_new=["z"]) is None
+
+
+def test_a_still_ready_row_reads_seen_with_no_allocation_and_with_any():
+    for allocs in ({}, {"NVDA": {"source": "scan:morning"}}, {"AMD": {"source": "scan:morning"}}):
+        r = _pc([{"ticker": "NVDA", "email_call": "still_ready", "lane_call": "still_ready"}], allocs=allocs)
+        assert r["tickers"] == {"NVDA"} and r["not_called"] == [] and r["unknown"] == []
+
+
+def test_a_still_ready_row_on_an_unread_allocations_map_is_seen_degraded():
+    r = wlc.prior_called(_df([{"ticker": "NVDA", "email_call": "still_ready", "lane_call": "still_ready"}]),
+                         None)
+    assert r["tickers"] == {"NVDA"} and r["degraded"] is True
+
+
+# ── capture_lane_call(prior_seen=...) ──
+
+def test_a_clear_name_already_seen_yesterday_is_still_ready_and_a_new_one_is_buy():
+    assert _cap(prior_seen={"NVDA"}) == "still_ready"
+    assert _cap(prior_seen={"AMD"}) == "buy"
+    assert _cap(prior_seen=set()) == "buy"
+    assert _cap(prior_seen=None) == "buy"                       # unknown: leave the tag as it was
+    assert _cap() == "buy"                                      # keyword omitted
+    assert _cap(ticker=" nvda ", prior_seen={"NVDA"}) == "still_ready"   # the ticker is normalized
+    assert _cap(prior_seen=[" nvda"]) == "still_ready"          # any collection of tickers, normalized
+
+
+def test_every_earlier_match_still_wins_over_still_ready():
+    seen = {"NVDA"}
+    assert _cap(held={"NVDA"}, prior_seen=seen) == "held"
+    assert _cap(scanner_go={"NVDA"}, prior_seen=seen) == "scanner_go"
+    assert _cap(protective={"NVDA"}, prior_seen=seen) == "protective"
+    assert _cap(sold={"NVDA"}, prior_seen=seen) == "sold_today"
+    assert _cap(protective_ok=False, prior_seen=seen) == "unchecked"
+    assert _cap(prior_ok=False, prior_seen=seen) == "unchecked"
+    assert _cap(grow=None, gate=watchlist_lane.email_gate(None), prior_seen=seen) == "grow_unread"
+
+
+def test_a_grow_hold_still_wins_over_still_ready():
+    seen = {"NVDA"}
+    assert _cap(grow=_grow({"flat_day_held": ["NVDA"]}), prior_seen=seen) == "grow_vetoed"
+    assert _cap(grow=_grow({"sector_unknown_picks": ["NVDA"]}), prior_seen=seen) == "grow_abstained"
+    assert _cap(grow=_grow(entry_hold={"reason": "x"}), prior_seen=seen) == "grow_day_held"
+
+
+def test_the_update_never_upgrades_a_not_called_value_to_still_ready(live_db):
+    rows = [_row("NVDA", "grow_vetoed"), _row("AMD", "unchecked"), _row("MSFT"), _row("AAPL", "buy")]
+    res = _upd(rows, {"NVDA": "still_ready", "AMD": "still_ready", "MSFT": "still_ready",
+                      "AAPL": "still_ready"})
+    assert {r["ticker"]: r["email_call"] for r in rows} == {
+        "NVDA": "grow_vetoed", "AMD": "unchecked", "MSFT": "still_ready", "AAPL": "buy"}   # only a NULL fills
+    assert res == {"updated": 1, "error": None}
+
+
+def test_a_still_ready_row_grades_as_a_call_like_buy():
+    from stock_analyzer import entry_call_action as eca
+    assert eca.entry_call_grade({"email_call": "still_ready", "lane_call": "still_ready"}) == "call"
+    assert eca.entry_call_grade({"email_call": "still_ready"}) == eca.entry_call_grade({"email_call": "buy"})
+    assert eca.not_entry_call_reason({"email_call": "still_ready", "lane_call": "still_ready"}) is None
 
 
 # ══ build_enter_now_rows ═════════════════════════════════════════════════════

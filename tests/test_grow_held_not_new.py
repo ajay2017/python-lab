@@ -146,9 +146,10 @@ def test_T10_a_page_buy_row_the_cron_never_updated_also_reads_not_called():
 
 # ── T2: seen (regression pins) ───────────────────────────────────────────────
 
-@pytest.mark.parametrize("tag", ["buy", "held", "scanner_go", "protective", "sold_today", None,
+@pytest.mark.parametrize("tag", ["held", "scanner_go", "protective", "sold_today", None,
                                  float("nan"), pd.NA, "nan", "zzz-unknown"])
 def test_T2_seen_tags_stay_still_ready(tag):
+    # `buy` is not in this list since CaptureBuyUnsizedSeen: it is seen only with an allocation (see below)
     r = _run_watchlist_entries(watchlist=["NVDA"], prior_df=_prior_df([("NVDA", tag)]), prior_allocs={})
     assert r["entries"] == []
     assert _tickers(r["still_ready"]) == ["NVDA"]
@@ -247,7 +248,7 @@ def test_T4_a_raising_recs_read_suppresses_every_entry():
 
 
 def test_T4_prior_not_called_lists_the_names_with_their_tag():
-    r = _run_watchlist_entries(watchlist=["NVDA", "AMD"], prior_allocs={},
+    r = _run_watchlist_entries(watchlist=["NVDA", "AMD"], prior_allocs={"AMD": {"source": "scan:watchlist"}},
                                prior_df=_prior_df([("NVDA", "grow_vetoed"), ("AMD", "buy")]))
     assert r["prior_not_called"] == [{"ticker": "NVDA", "lane_call": "grow_vetoed"}]
     assert r["prior_unknown_calls"] == []
@@ -372,7 +373,7 @@ def test_T6_capture_scope_is_identical_with_and_without_vetoes():
 
 def test_T6_entries_and_still_ready_partition_the_eligible_set():
     r = _run_watchlist_entries(
-        watchlist=["A", "B", "C", "D"], prior_allocs={},
+        watchlist=["A", "B", "C", "D"], prior_allocs={"A": {"source": "scan:watchlist"}},
         prior_df=_prior_df([("A", "buy"), ("B", "grow_vetoed"), ("C", "held")]))
     new, still = set(_tickers(r["entries"])), set(_tickers(r["still_ready"]))
     assert new == {"B", "D"} and still == {"A", "C"} and not (new & still)
@@ -380,7 +381,7 @@ def test_T6_entries_and_still_ready_partition_the_eligible_set():
 
 def test_T6_readers_pinned_the_run_record_ready_set_does_not_move():
     from stock_analyzer import watchlist_lane
-    r = _run_watchlist_entries(watchlist=["A", "B"], prior_allocs={},
+    r = _run_watchlist_entries(watchlist=["A", "B"], prior_allocs={"A": {"source": "scan:watchlist"}},
                                prior_df=_prior_df([("A", "buy"), ("B", "grow_vetoed")]))
     r.setdefault("trend_held", [])
     rec = watchlist_lane.build_run(r, False, day=TODAY, at_iso="2026-09-10T09:45:00-04:00")
@@ -487,10 +488,13 @@ def test_no_qualifying_names_means_no_save_and_no_update():
 
 # ── T11 - T14, T16, T17, T20 ─────────────────────────────────────────────────
 
-def test_T11_an_entry_emailed_unsized_on_a_leverage_day_is_seen_next_day():
-    """Tagged `buy`, no allocation (the budget withheld every size): the email did call it."""
+def test_T11_an_entry_shown_unsized_on_a_leverage_day_is_new_next_day():
+    """Tagged `buy`, no allocation (the budget withheld every size): the email did NOT call it a buy, so
+    when the hold lifts it arrives as a sized NEW entry. This pin FLIPPED on purpose (CaptureBuyUnsizedSeen,
+    2026-12-29): it used to read seen and fell onto the unsized Still Ready line."""
     r = _run_watchlist_entries(watchlist=["NVDA"], prior_df=_prior_df([("NVDA", "buy")]), prior_allocs={})
-    assert r["entries"] == [] and _tickers(r["still_ready"]) == ["NVDA"]
+    assert _tickers(r["entries"]) == ["NVDA"] and r["still_ready"] == []
+    assert r["prior_not_called"] == [{"ticker": "NVDA", "lane_call": "buy", "why": "no size"}]
 
 
 def test_T12_veto_flip_flop_new_on_the_clear_days_and_still_on_the_next_veto_day():
@@ -498,9 +502,13 @@ def test_T12_veto_flip_flop_new_on_the_clear_days_and_still_on_the_next_veto_day
     days = [date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10), date(2026, 9, 11)]
     veto = [True, False, True, False]
     seen = []
+
+    def sized_on_the_clear_day(day):        # day 2 (09-09) was a clear day: the email sized NVDA then
+        return {"NVDA": {"source": "scan:watchlist"}} if day == days[1] else {}
+
     for d, v in zip(days, veto):
         r = _run_watchlist_entries(
-            watchlist=["NVDA"], today=d, prior_df=_store_prior(store), prior_allocs={},
+            watchlist=["NVDA"], today=d, prior_df=_store_prior(store), prior_allocs=sized_on_the_clear_day,
             grow_lane={"grow": _grow({"flat_day_held": ["NVDA"]} if v else None), "allocs": {}},
             save_side_effect=save, update_side_effect=update)
         seen.append(("new" if r["entries"] else "still" if r["still_ready"] else "none"))
@@ -580,6 +588,173 @@ def test_T20_a_released_name_tagged_buy_is_covered_by_the_guard():
         watchlist=["NVDA"], prior_df=_prior_df([("NVDA", "buy")]),
         prior_allocs={"NVDA": {"source": "scan:watchlist", "released_at": "2026-09-09T15:00:00+00:00"}})
     assert r["entries"] == [] and _tickers(r["still_ready"]) == ["NVDA"]
+
+
+# ── CaptureBuyUnsizedSeen (2026-12-29): a `buy` tag is called only when the day's allocations sized it ─────
+
+def _day_aware_allocs(prior, *, sized=True, source="scan:watchlist"):
+    """The allocation read for ONE day: NVDA sized that day when `sized`, nothing any other day (so a read of
+    the wrong day, e.g. the calendar D-1 or today, would not find it)."""
+    def by_day(day):
+        return {"NVDA": {"source": source}} if (sized and day == prior) else {}
+    return by_day
+
+
+@pytest.mark.parametrize("today,prior", [
+    (date(2026, 9, 14), date(2026, 9, 11)),    # D = Friday, D+1 = Monday
+    (date(2026, 9, 8), date(2026, 9, 4)),      # D = the Friday before Labor Day, D+1 = Tuesday
+    (date(2026, 9, 10), date(2026, 9, 9)),     # a plain Wed -> Thu
+])
+def test_CBUS_a_buy_captured_with_no_allocation_on_d_is_a_sized_new_entry_on_d_plus_1(today, prior):
+    r = _run_watchlist_entries(watchlist=["NVDA"], today=today, trading_day=None,
+                               prior_df=_prior_df([("NVDA", "buy")]),
+                               prior_allocs=_day_aware_allocs(prior, sized=False))
+    assert _tickers(r["entries"]) == ["NVDA"] and r["still_ready"] == []
+    assert r["prior_not_called"] == [{"ticker": "NVDA", "lane_call": "buy", "why": "no size"}]
+    assert r["prior_allocs_unread"] is False
+
+
+@pytest.mark.parametrize("source", ["scan:watchlist", "scan:morning", "intraday"])
+@pytest.mark.parametrize("today,prior", [
+    (date(2026, 9, 14), date(2026, 9, 11)),
+    (date(2026, 9, 8), date(2026, 9, 4)),
+    (date(2026, 9, 10), date(2026, 9, 9)),
+])
+def test_CBUS_a_buy_captured_with_an_allocation_on_d_stays_still_ready_on_d_plus_1(today, prior, source):
+    r = _run_watchlist_entries(watchlist=["NVDA"], today=today, trading_day=None,
+                               prior_df=_prior_df([("NVDA", "buy")]),
+                               prior_allocs=_day_aware_allocs(prior, source=source))
+    assert r["entries"] == [] and _tickers(r["still_ready"]) == ["NVDA"]
+    assert r["prior_not_called"] == []
+
+
+def test_CBUS_an_allocation_on_another_day_does_not_make_the_buy_seen():
+    """The sized name's allocation is D's, not D-2's and not today's: a stray one leaves the name new."""
+    stray = date(2026, 9, 10)
+
+    def by_day(day):
+        return {"NVDA": {"source": "scan:watchlist"}} if day == stray else {}
+
+    r = _run_watchlist_entries(watchlist=["NVDA"], today=date(2026, 9, 14), trading_day=None,
+                               prior_df=_prior_df([("NVDA", "buy")]), prior_allocs=by_day)
+    assert _tickers(r["entries"]) == ["NVDA"]
+
+
+def test_CBUS_a_name_that_is_not_called_and_not_new_today_is_not_listed_on_the_d_b_line(monkeypatch):
+    """Today's Ready set decides what the line names: a no-size buy that is no longer Ready is silent."""
+    import cron_runner
+    lines = []
+    monkeypatch.setattr(cron_runner, "_log", lines.append)
+    new = _run_watchlist_entries(watchlist=["NVDA"], prior_df=_prior_df([("NVDA", "buy")]), prior_allocs={})
+    cron_runner._log_watchlist_d_b(new)
+    assert lines == ["watchlist D-B: new today because yesterday's email did not call them: "
+                     "NVDA (buy, no size)"]
+    lines.clear()
+    cron_runner._log_watchlist_d_b({**new, "entries": []})
+    assert lines == []
+
+
+def _run_days(days, *, sized_when_new):
+    """Run the lane over consecutive trading `days` for a name that is Ready and clear every day, with an
+    in-memory recommendations table. The allocations are day-aware and built the way the cron builds them:
+    a name is allocated on a day only when it is in that day's `entries` (the cron sizes only the pick and
+    the new entries, never Still Ready names), and only when `sized_when_new` (False = a leverage hold that
+    withholds every size). Returns the per-day verdicts and the per-day lane_call tags."""
+    store, save, update = _store_harness()
+    allocs: dict = {}
+    verdicts, tags = [], []
+    for d in days:
+        r = _run_watchlist_entries(
+            watchlist=["NVDA"], today=d, prior_df=_store_prior(store),
+            prior_allocs=lambda day: dict(allocs.get(day, {})),
+            grow_lane={"grow": _grow(), "allocs": {}}, save_side_effect=save, update_side_effect=update)
+        verdicts.append("new" if r["entries"] else "still" if r["still_ready"] else "none")
+        tags.append(store[("NVDA", d.isoformat(), "enter_now")]["lane_call"])
+        if r["entries"] and sized_when_new:
+            allocs[d] = {"NVDA": {"source": "scan:watchlist"}}
+    return verdicts, tags
+
+
+_FOUR_DAYS = [date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10), date(2026, 9, 11)]
+
+
+def test_CBUS_a_name_ready_every_day_is_sized_once_then_stays_still_ready():
+    """The reviewer's blocking case: allocations exist only on the days the name is in `entries`, so a
+    `buy` tag written on a Still Ready day has no allocation. Without the `still_ready` tag the name flipped
+    new, still, new, still (re-sized every other day)."""
+    verdicts, tags = _run_days(_FOUR_DAYS, sized_when_new=True)
+    assert verdicts == ["new", "still", "still", "still"]
+    assert tags == ["buy", "still_ready", "still_ready", "still_ready"]
+
+
+def test_CBUS_a_leverage_hold_that_withholds_every_size_keeps_the_name_new_each_day():
+    """Allocations always empty (no size was ever recorded): the name is announced as a new entry every day
+    the hold lasts, and each day's capture is tagged `buy` (it is never in `prior_tickers`)."""
+    verdicts, tags = _run_days(_FOUR_DAYS, sized_when_new=False)
+    assert verdicts == ["new", "new", "new", "new"]
+    assert tags == ["buy", "buy", "buy", "buy"]
+
+
+def test_CBUS_the_hold_lifting_sizes_the_name_once_and_then_it_is_still_ready():
+    store, save, update = _store_harness()
+    allocs: dict = {}
+    out = []
+    for i, d in enumerate(_FOUR_DAYS):
+        r = _run_watchlist_entries(
+            watchlist=["NVDA"], today=d, prior_df=_store_prior(store),
+            prior_allocs=lambda day: dict(allocs.get(day, {})), grow_lane={"grow": _grow(), "allocs": {}},
+            save_side_effect=save, update_side_effect=update)
+        out.append("new" if r["entries"] else "still")
+        if r["entries"] and i >= 1:                     # the hold lifts on day 2: day 1 had no size
+            allocs[d] = {"NVDA": {"source": "scan:watchlist"}}
+    assert out == ["new", "new", "still", "still"]
+
+
+def test_CBUS_the_engine_tags_a_still_ready_name_still_ready_and_a_new_entry_buy():
+    r = _run_watchlist_entries(
+        watchlist=["OLD", "NEW"], prior_allocs={"OLD": {"source": "scan:watchlist"}},
+        prior_df=_prior_df([("OLD", "buy")]), grow_lane={"grow": _grow(), "allocs": {}})
+    assert _tags(r) == {"OLD": "still_ready", "NEW": "buy"}
+    assert _tickers(r["entries"]) == ["NEW"] and _tickers(r["still_ready"]) == ["OLD"]
+    saved = {x["ticker"]: (x["lane_call"], x["email_call"]) for x in _saved(r)}
+    assert saved == {"OLD": ("still_ready", "still_ready"), "NEW": ("buy", "buy")}
+    day, calls = r["_update_mock"].call_args[0]
+    assert calls == {"OLD": "still_ready", "NEW": "buy"}
+
+
+def test_CBUS_entries_and_still_ready_still_partition_the_eligible_set_with_the_new_tag():
+    r = _run_watchlist_entries(
+        # A's prior `buy` row reads seen ONLY because A has a prior allocation (a `buy` alone is not seen)
+        watchlist=["A", "B", "C", "D"], prior_allocs={"A": {"source": "scan:watchlist"}},
+        prior_df=_prior_df([("A", "buy"), ("B", "grow_vetoed"), ("C", "still_ready")]),
+        grow_lane={"grow": _grow(), "allocs": {}})
+    new, still = set(_tickers(r["entries"])), set(_tickers(r["still_ready"]))
+    assert new == {"B", "D"} and still == {"A", "C"} and not (new & still)
+    assert _tags(r) == {"A": "still_ready", "B": "buy", "C": "still_ready", "D": "buy"}
+
+
+def test_CBUS_a_failed_prior_read_tags_unchecked_not_still_ready():
+    r = _run_watchlist_entries(watchlist=["NVDA"], prior_df=None)
+    assert _tags(r) == {"NVDA": "unchecked"}
+
+
+def test_CBUS_a_degraded_allocations_read_tags_a_seen_name_still_ready():
+    """prior_tickers is every prior enter_now name when the allocations read failed: those names are Still
+    Ready today, so they carry the Still Ready tag (and read seen tomorrow with no allocation)."""
+    r = _run_watchlist_entries(watchlist=["NVDA"], prior_allocs=None,
+                               prior_df=_prior_df([("NVDA", "buy")]), grow_lane={"grow": _grow(), "allocs": {}})
+    assert _tags(r) == {"NVDA": "still_ready"}
+
+
+def test_CBUS_the_d_b_log_line_is_unaffected_by_still_ready_rows(monkeypatch):
+    import cron_runner
+    lines = []
+    monkeypatch.setattr(cron_runner, "_log", lines.append)
+    r = _run_watchlist_entries(watchlist=["NVDA"], prior_allocs={},
+                               prior_df=_prior_df([("NVDA", "still_ready")]))
+    assert r["entries"] == [] and r["prior_not_called"] == []
+    cron_runner._log_watchlist_d_b(r)
+    assert lines == []
 
 
 # ── T9: the cron, two days ───────────────────────────────────────────────────

@@ -7,6 +7,10 @@ lane did with the name, so two readers can ask two different questions of ONE fa
 
   D-B (the "newly Ready" diff, `prior_called`): did the email already CALL this name yesterday? A name the
       email left out (Grow Today held it, or a check couldn't run) is not "seen": it is a new entry today.
+      A `buy` tag counts as called only when that day's allocations sized the name (the capture tags a
+      name `buy` before the budget runs, so a name shown without a size was not called a buy). A name that
+      was already Ready the day before is tagged `still_ready` instead: the cron never sizes it, so the
+      no-size rule must not apply to it (it reads seen with no allocation).
   Grading (`entry_call_action.not_entry_call_reason`, `self_track_record.classify_buys`): did the app call
       this name that day? A name Grow Today held is "Bought while held"; a name whose Grow read or checks
       couldn't run is shown apart, never graded for or against the owner.
@@ -35,7 +39,8 @@ from stock_analyzer import watchlist_lane
 
 # ── vocabulary ───────────────────────────────────────────────────────────────
 # Cron values (written by `capture_lane_call`, to both columns).
-BUY = "buy"                       # the email / Home lane offers the name
+BUY = "buy"                       # the email / Home lane offers the name (a NEW entry, sized or not)
+STILL_READY = "still_ready"       # clear today and already Ready yesterday: the "Still Ready" line, never sized
 SCANNER_GO = "scanner_go"         # Grow Today's own Go pick today (already announced as its pick)
 HELD = "held"                     # already a holding
 PROTECTIVE = "protective"         # under an EXIT / TRIM / RISK_OFF call today
@@ -64,6 +69,7 @@ GRADE_COVERAGE = "coverage"    # no decision (a read couldn't run, or Grow absta
 # value -> (D-B class, grading class). The ONE table; every other view is derived from it.
 CLASSES: dict = {
     BUY:              (DB_SEEN,       GRADE_CALL),
+    STILL_READY:      (DB_SEEN,       GRADE_CALL),
     SCANNER_GO:       (DB_SEEN,       GRADE_CALL),
     HELD:             (DB_SEEN,       GRADE_NOT_CALL),
     PROTECTIVE:       (DB_SEEN,       GRADE_NOT_CALL),
@@ -82,8 +88,9 @@ CRON_VALUES = frozenset(CLASSES) - PAGE_VALUES
 SEEN_VALUES = frozenset(v for v, (d, _g) in CLASSES.items() if d == DB_SEEN)
 NOT_CALLED_VALUES = frozenset(v for v, (d, _g) in CLASSES.items() if d == DB_NOT_CALLED)
 # A stored NOT-called email_call may be upgraded only to one of these (a name the email then DID call);
-# never to held / protective / sold_today (the owner's later buy or sale must not look like an email call).
-UPGRADE_TARGET_VALUES = frozenset(v for v in SEEN_VALUES if CLASSES[v][1] == GRADE_CALL)
+# never to held / protective / sold_today (the owner's later buy or sale must not look like an email call),
+# and never to still_ready: a name held at 09:45 and Still Ready-clear at 10:45 was carried by no email.
+UPGRADE_TARGET_VALUES = frozenset(v for v in SEEN_VALUES if CLASSES[v][1] == GRADE_CALL) - {STILL_READY}
 
 # Grow Today's abstentions: a per-name check couldn't run. Every other `VETO_KEYS` list is a firm veto.
 GROW_ABSTAIN_KEYS = ("sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
@@ -147,14 +154,20 @@ def _firm_veto_names(grow) -> set:
 
 
 def capture_lane_call(ticker, *, held, scanner_go, protective_ok, protective, sold_ok, sold,
-                      prior_ok, gate, grow) -> str:
+                      prior_ok, gate, grow, prior_seen=None) -> str:
     """The tag for one captured Enter Now name; first match wins:
 
       held (a holding) -> scanner_go -> protective (the read worked and the name is under an EXIT / TRIM /
       RISK_OFF call) -> sold_today (the read worked and the name was sold today) -> grow_day_held (the gate
       is held) -> grow_vetoed / grow_abstained (the gate is ok and the name is in its vetoes: firm when any
       firm `VETO_KEYS` list names it, else an abstention) -> unchecked (a suppressing read failed: sell
-      calls, trades, or the prior-day list) -> grow_unread (the gate is unread, or not a dict) -> buy.
+      calls, trades, or the prior-day list) -> grow_unread (the gate is unread, or not a dict) ->
+      still_ready (it would be `buy` and the ticker is in `prior_seen`) -> buy.
+
+    `prior_seen` is the engine's `prior_tickers` (the names Ready yesterday, a ticker collection; None =
+    unknown, which leaves `buy` as it was). It is read only in the FINAL step: every earlier match wins as
+    before. The cron sizes only the pick and the NEW entries, so a Still Ready name has no allocation; the
+    `still_ready` tag keeps tomorrow's no-size rule (`prior_called`) from calling it new again.
 
     `gate` is `watchlist_lane.email_gate(grow)`, the same pure call on the same dict the cron's C5a filter
     uses, so the tag and the email can't disagree. `held` / `scanner_go` / `protective` / `sold` are
@@ -186,6 +199,8 @@ def capture_lane_call(ticker, *, held, scanner_go, protective_ok, protective, so
             return UNCHECKED
         if state != watchlist_lane.STATE_OK:
             return GROW_UNREAD
+        if prior_seen is not None and tk in _tickset(prior_seen):
+            return STILL_READY
         return BUY
     except Exception:
         return GROW_UNREAD
@@ -204,7 +219,8 @@ def d_b_log_line(not_called, unknown, *, today_new=None) -> "str | None":
 
     `today_new` (an iterable of tickers, any case; None = no filter): only a not-called name that is ALSO
     new today (in this run's new entries) is listed, so the line never calls a name "new today" that isn't
-    Ready today. The unknown-tag part is not filtered."""
+    Ready today. The unknown-tag part is not filtered. An entry with a `why` prints it after the tag
+    (`X (buy, no size)`)."""
     parts = []
     keep = None if today_new is None else {_norm_tk(t) for t in today_new}
     if isinstance(not_called, list) and not_called:
@@ -212,7 +228,8 @@ def d_b_log_line(not_called, unknown, *, today_new=None) -> "str | None":
                 and (keep is None or _norm_tk(r.get("ticker")) in keep)]
         if rows:
             parts.append("watchlist D-B: new today because yesterday's email did not call them: "
-                         + ", ".join(f"{r.get('ticker')} ({r.get('lane_call')})" for r in rows))
+                         + ", ".join(f"{r.get('ticker')} ({r.get('lane_call')}"
+                                     + (f", {r['why']}" if r.get("why") else "") + ")" for r in rows))
     if isinstance(unknown, list) and unknown:
         parts.append("unknown call values read as seen: "
                      + ", ".join(f"{r.get('ticker')} ({r.get('value')})" for r in unknown
@@ -244,15 +261,22 @@ def prior_called(prior_df, prior_allocs, *, allocs_ok: bool = True) -> "dict | N
     (an unusable read: the caller suppresses every entry, as at HEAD, where that frame raised KeyError).
     An EMPTY frame (even a column-less one) is a clean "nothing seen". Otherwise
       {"tickers": set,                 # seen: never new today
-       "not_called": [{"ticker", "lane_call"}...],  # sorted; captured yesterday, not called: new today
+       "not_called": [{"ticker", "lane_call"[, "why"]}...],  # sorted; captured yesterday, not called: new today
+                                        # ("why": "no size" on a `buy` tag with no allocation; no key otherwise)
        "unknown": [{"ticker", "value"}...],         # unknown tag values, read as seen
        "degraded": bool}               # the allocations read failed: every enter_now name read as seen
 
     A row is SEEN when `already_held` is truthy; or both `email_call` and `lane_call` are blank (legacy);
-    or `email_call` is in the seen class; or `email_call` is an unknown value (conservative). It is NOT
-    CALLED when `email_call` is in the not-called class, or when `email_call` is blank and `lane_call` is a
-    page value (a page-only row: the cron never saw the name that day); a blank `email_call` with any other
-    `lane_call` reads seen (unknown).
+    or `email_call` is in the seen class (`still_ready` is seen with no allocation: the cron never sizes a
+    Still Ready name; a `buy` tag only when `prior_allocs` holds the ticker under ANY
+    source, released or not: the capture tags a name `buy` before the daily budget runs, so a name the email
+    showed without a size, from a leverage hold, a used-up day budget, an unreadable budget or a failed
+    sizing, was not called a buy. `scanner_go`, `held`, `protective` and `sold_today` are seen without an
+    allocation); or `email_call` is an unknown value (conservative). It is NOT CALLED when `email_call` is
+    in the not-called class, when `email_call` is `buy` and the name has no allocation (listed with
+    `"why": "no size"`; an empty readable map therefore makes every `buy` row not called), or when
+    `email_call` is blank and `lane_call` is a page value (a page-only row: the cron never saw the name
+    that day); a blank `email_call` with any other `lane_call` reads seen (unknown).
 
     Guard (the hard invariant): every ticker in `prior_allocs` whose source is the Watchlist lane's or None
     (released or not) is SEEN, whatever its tag says, so a name the morning email SIZED yesterday is never
@@ -266,7 +290,9 @@ def prior_called(prior_df, prior_allocs, *, allocs_ok: bool = True) -> "dict | N
     not_called: dict = {}
     unknown: list = []
     every: set = set()
+    no_size: set = set()
     degraded = (not isinstance(prior_allocs, dict)) or (not allocs_ok)
+    alloc_names = ({_norm_tk(k) for k in prior_allocs} - {""}) if not degraded else set()
     try:
         empty = bool(prior_df.empty)
         cols = prior_df.columns
@@ -292,6 +318,9 @@ def prior_called(prior_df, prior_allocs, *, allocs_ok: bool = True) -> "dict | N
                 cls = db_class(ec)
                 if cls == DB_NOT_CALLED:
                     not_called.setdefault(tk, ec)
+                elif cls == DB_SEEN and ec == BUY and tk not in alloc_names:
+                    not_called.setdefault(tk, ec)              # shown without a size: not called a buy
+                    no_size.add(tk)
                 elif cls == DB_SEEN:
                     seen.add(tk)
                 else:                                          # unknown (or a page value in email_call)
@@ -311,7 +340,8 @@ def prior_called(prior_df, prior_allocs, *, allocs_ok: bool = True) -> "dict | N
             if src in ("", watchlist_lane.WATCHLIST_SOURCE) and _norm_tk(k):
                 seen.add(_norm_tk(k))
     return {"tickers": seen,
-            "not_called": [{"ticker": t, "lane_call": v} for t, v in sorted(not_called.items())
-                           if t not in seen],
+            "not_called": [{"ticker": t, "lane_call": v, **({"why": "no size"} if t in no_size and v == BUY
+                                                               else {})}
+                           for t, v in sorted(not_called.items()) if t not in seen],
             "unknown": sorted(unknown, key=lambda u: u["ticker"]),
             "degraded": False}
