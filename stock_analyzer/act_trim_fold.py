@@ -72,6 +72,7 @@ Pure: no streamlit, no I/O, `items` / `act_today` are never mutated by `fold` (o
 from __future__ import annotations
 
 import math
+import re
 
 from stock_analyzer import act_sell_cover
 from stock_analyzer import fixed_trim_session
@@ -107,6 +108,13 @@ RIDER_KEY = "earnings_rider"        # written on the Act card by `apply_rider`
 # directive in daily_briefing._act_today); `apply_payload` starts from it once the card grows.
 FOLDED_DIRECTIVE_KEY = "directive_folded"
 _RIDER_PARTS = ("label", "trigger", "revision_flag_line")
+# B-F F1: the "if you already sold" rider of a fixed-percent trim, read for its ticker and window
+_OWN_RIDER = re.compile(r"^If you already sold (\S+) (.+?), (?:skip this|count those)")
+# the leg-scoped rider a holdings-netted winner leaves when a "sell M more" leg survives on a card
+# whose journal couldn't be read: M is the Sell signal's 50% of the CURRENT shares, not netted
+_LEG_RIDER = ("If you already sold {t} {when}, take those shares off the {m} more {sw} (sell none "
+              "of them if you already sold {m} or more): the trade journal couldn't be read to "
+              "check.")
 # The earnings card's Trigger carrier (daily_briefing._review_list; brief_trim_merge reads
 # it too): the "covered by today's trim" wording WITHOUT the "re-enter post-print" clause.
 # The rider never reads the re-entry carrier (`_u6_trigger_trimmed`): its card is a sale.
@@ -195,6 +203,9 @@ def _candidate_from_item(item) -> dict | None:
             # FixedPctTrimRepeatsAfterLog C1: a profit-lock card that is the REST of today's trim
             # (shares already sold, and the window word); absent = the trim as built.
             "_rest": item.get("_u6_lock_rest"), "_rest_when": item.get("_u6_lock_rest_when"),
+            # B-F (FixedFloorUnreadNoRider): the lock card's own UNREAD rider (the journal couldn't
+            # be read); it is lost with the Review card's why, so the payload carries it.
+            "_rider": item.get(fixed_trim_session.RIDER_KEY),
         }
     if t == "TRIM_TO_TARGET" and a.get("reason_key") in ("earnings", "weak_large", "concentration"):
         return {
@@ -406,6 +417,13 @@ def _settle_subject(group: list, extra: list, act_item: dict | None):
             payload = {k: winner.get(k) for k in _PAYLOAD_KEYS}
             payload["directive_tail"] = _directive_tail(winner)
             payload["why_tail"] = _why_tail(winner, losers)
+            # B-F: which rule won decides the card's "if you already sold" rider. A fixed-percent
+            # winner (lock, deterioration floor) keeps the rider (its own, else the card's); a
+            # holdings-netted winner (weak-large, concentration, earnings) already nets logged
+            # sales, so a rider there would under-sell. Not part of `min_trim` (_PAYLOAD_KEYS).
+            payload["fixed_pct"] = winner.get("reason_key") in _NAME_SIZED_REASONS
+            payload["rider"] = (_text(winner.get("_rider"))
+                                or _text(winner.get(fixed_trim_session.RIDER_KEY)))
     covers_book = any(c.get("reason_key") not in _NAME_SIZED_REASONS for c in cands)
     return (payload, covers_book)
 
@@ -524,6 +542,37 @@ def apply_covers_book(act_item) -> bool:
     return True
 
 
+def _rebased_tail(ft, d):
+    """(clause text, report-trim value | None, drop_report_trim) for a card whose conditional
+    leg (`fold_tail["cond"]`) must be re-said once the card sells `d` whole shares now (B-F,
+    CondClauseNotRebased). A trim leg states ONE pre-report target: the card sold n (`cond["n"]`)
+    and asked k more, so the target is n + k; once the card sells d the "more" is (n + k) - d, and
+    the leg is dropped (text and report key) below one share. An exit leg is unchanged ("sell all
+    of it"). A leg that can't be read, or no leg, returns ("", None, False): the card's report key
+    is then left as it is."""
+    from stock_analyzer import sell_signal_trim    # lazy: sell_signal_trim's import chain reaches portfolio
+    cond = ft.get("cond") if isinstance(ft, dict) else None
+    if not isinstance(cond, dict):
+        return "", None, False
+    kind, shares = cond.get("kind"), cond.get("shares")
+    if kind == "trim":
+        k = act_sell_cover.valid_shares(shares)
+        # F6: `n` is read like every share count (a non-bool Integral or a whole finite float);
+        # one that can't be read leaves the leg as the card built it (never a silent 0, which
+        # would under-state the target by n)
+        n = act_sell_cover.valid_need(cond.get("n"))
+        if k is not None and d is not None and n is not None:
+            more = n + k - d
+            if more < 1:
+                return "", None, True                  # the grown trim already meets the target
+            k = more
+        shares = k
+    clause = sell_signal_trim.clause_text(
+        kind, shares, deadline=cond.get("deadline"), ahead=cond.get("ahead"),
+        by=cond.get("by"), more=True if d is not None else bool(cond.get("more")))
+    return clause, (shares if kind == "trim" else None), False
+
+
 def apply_payload(act_item, payload) -> bool:
     """Grow `act_item`'s `min_trim` (+ directive / why / reason) from one `fold` payload.
 
@@ -531,18 +580,86 @@ def apply_payload(act_item, payload) -> bool:
     own "an approximate 25% reduction (n of m shares) is a reasonable floor" head would sit
     beside "At minimum, trim ..." and read as two sizes, so the directive starts from the
     size-free `FOLDED_DIRECTIVE_KEY` text the builder carried; `trim_shares` is untouched.
+
+    B-F (CondClauseNotRebased, FixedFloorUnreadNoRider): a card that carries `fold_tail` (the
+    Sell card's and the folded deterioration card's conditional "if it hasn't reported yet" leg,
+    its unconfirmed-date clause, its unread rider) is re-said as base + size tail + the leg
+    re-based to the grown size (`_rebased_tail`; `REPORT_TRIM_KEY` rewritten, or dropped with the
+    leg) + the rider, LAST and once. The rider belongs to the WINNING rule: a fixed-percent
+    winner (lock, deterioration floor) keeps one (its own, else the card's), a holdings-netted
+    winner gets none (its size already nets logged sales) and `RIDER_KEY` is removed so
+    `fixed_trim_session.keep_riders` doesn't put it back. A payload without `fixed_pct` keeps the
+    card's rider as built. A card with no `fold_tail` and a Sell-signal kind (a legacy memoised
+    Brief) keeps the old text path.
     Every text is built before the dict is touched, so a bad payload changes nothing.
     Returns True when applied."""
     if not isinstance(act_item, dict) or not isinstance(payload, dict):
         return False
     try:
+        from stock_analyzer import sell_signal_trim    # lazy: see `_rebased_tail`
         mt = {k: payload.get(k) for k in _PAYLOAD_KEYS}
         base = act_item.get("directive") or ""
-        if act_item.get("kind") in ("deterioration_trim", "sell_signal"):
+        tail_part = ""
+        trigger_write = None                     # the plain trigger when the leg is dropped
+        report_write = None                      # ("set", key, value) | ("drop", key)
+        rider_write = None                       # ("set", text) | ("drop",)
+        kind = act_item.get("kind")
+        if kind in ("deterioration_trim", "sell_signal"):
             folded = _text(act_item.get(FOLDED_DIRECTIVE_KEY))
             if folded is not None:
                 base = folded
-        directive = base + str(payload.get("directive_tail") or "")
+                ft = act_item.get(sell_signal_trim.FOLD_TAIL_KEY)
+                ft = ft if isinstance(ft, dict) else None
+                if ft is not None or kind == "deterioration_trim":
+                    d = act_sell_cover.valid_shares(payload.get("trim_shares"))
+                    clause, rep, dropped = _rebased_tail(ft, d)
+                    tail_part = clause
+                    cond = ft.get("cond") if ft is not None else None
+                    if isinstance(cond, dict) and cond.get("kind") == "trim":
+                        rk = sell_signal_trim.REPORT_TRIM_KEY
+                        if dropped:
+                            report_write = ("drop", rk)
+                            sw = ft.get("trigger_swap")
+                            trig = act_item.get("trigger")
+                            if (isinstance(sw, dict) and isinstance(trig, str)
+                                    and sw.get("maybe") and sw.get("plain")
+                                    and sw["maybe"] in trig):
+                                # F4: no pre-report leg left, so "if it has already reported"
+                                # would imply a difference that no longer exists
+                                trigger_write = trig.replace(sw["maybe"], sw["plain"], 1)
+                        elif rep is not None:
+                            cur = act_item.get(rk)
+                            cur = dict(cur) if isinstance(cur, dict) else {}
+                            cur.setdefault("deadline", cond.get("deadline"))
+                            cur["shares"] = rep
+                            report_write = ("set", rk, cur)
+                    su = _text(ft.get("su_clause")) if ft is not None else None
+                    if su is not None:
+                        tail_part += " " + su
+                    own = (_text(act_item.get(fixed_trim_session.RIDER_KEY))
+                           or (_text(ft.get("rider")) if ft is not None else None))
+                    rider = own
+                    if "fixed_pct" in payload:
+                        if payload.get("fixed_pct"):
+                            rider = _text(payload.get("rider")) or own
+                        else:
+                            rider = None
+                            rider_write = ("drop",)
+                    if rider is not None:
+                        tail_part += " " + rider
+                        if rider != _text(act_item.get(fixed_trim_session.RIDER_KEY)):
+                            rider_write = ("set", rider)
+                    elif (rider_write is not None and own is not None
+                          and isinstance(cond, dict) and cond.get("kind") == "trim"
+                          and report_write is not None and report_write[0] == "set"):
+                        # F1: a holdings-netted winner and a trim leg that survives on an unread
+                        # journal: the leg's M is not netted, so say how to net it (LAST, once)
+                        m_own = _OWN_RIDER.match(own)
+                        if m_own is not None:
+                            m = report_write[2]["shares"]
+                            tail_part += " " + _LEG_RIDER.format(
+                                t=m_own.group(1), when=m_own.group(2), m=m, sw=share_word(m))
+        directive = base + str(payload.get("directive_tail") or "") + tail_part
         why = (act_item.get("why") or "") + str(payload.get("why_tail") or "")
         reason = f"{directive} {why}".strip()
     except Exception:  # noqa: BLE001 — never half-apply
@@ -553,6 +670,18 @@ def apply_payload(act_item, payload) -> bool:
     # `reason` was synthesized in _consolidate_act_today before this; refresh it so its
     # readers (premarket tooltip) see the minimum trim too; quick_research no longer reads it.
     act_item["reason"] = reason
+    if trigger_write is not None:
+        act_item["trigger"] = trigger_write
+    if report_write is not None:
+        if report_write[0] == "drop":
+            act_item.pop(report_write[1], None)
+        else:
+            act_item[report_write[1]] = report_write[2]
+    if rider_write is not None:
+        if rider_write[0] == "drop":
+            act_item.pop(fixed_trim_session.RIDER_KEY, None)
+        else:
+            act_item[fixed_trim_session.RIDER_KEY] = rider_write[1]
     return True
 
 

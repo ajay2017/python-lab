@@ -1095,8 +1095,13 @@ def test_r1b_fold_a_trim_leg_is_k_minus_d_and_the_clause_rides_on_both_directive
     assert out["directive"].endswith(
         " If it hasn't reported yet, sell 7 more shares before the report: the pre-report trim "
         "is 50%.")
-    assert out["directive_folded"].endswith("before the report: the pre-report trim is 50%.")
-    assert out["directive_folded"].count("If it hasn't reported yet") == 1
+    # B-F: the clause is NOT baked into the size-free text; it rides in `fold_tail` (base d = 18)
+    assert out["directive_folded"] == "Trim into the weakness."
+    assert out["fold_tail"] == {"cond": {"kind": "trim", "shares": 7,
+                                         "deadline": "before the report", "ahead": False,
+                                         "by": out["fold_tail"]["cond"]["by"], "more": True,
+                                         "n": 18},
+                                "su_clause": None, "rider": None}
     assert out[s.REPORT_TRIM_KEY]["shares"] == 7 and s.REPORT_EXIT_KEY not in out
     assert "sell_signal_fold_error" not in out
 

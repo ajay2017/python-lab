@@ -741,7 +741,9 @@ def test_b3_a_the_conditional_leg_rides_on_the_deterioration_trim_with_k_minus_d
     assert card["directive"].endswith(
         " If it hasn't reported yet, sell 7 more shares before the report: the pre-report trim "
         "is 50%.")
-    assert card["directive_folded"].count("If it hasn't reported yet") == 1
+    # B-F: the size-free text carries no clause; the leg rides in fold_tail (base d = 18, k' = 7)
+    assert "If it hasn't reported yet" not in card["directive_folded"]
+    assert card["fold_tail"]["cond"]["shares"] == 7 and card["fold_tail"]["cond"]["n"] == 18
     assert card[sst.REPORT_TRIM_KEY]["shares"] == 7       # k = 25, d = 18
     assert asc.item_covers(card) == {"AAA": {"exit": False, "shares": 18}}
     (line,) = res["sell_signal_done"]

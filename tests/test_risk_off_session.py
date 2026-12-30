@@ -576,7 +576,7 @@ def test_app_schema_version_is_78_keeps_the_c2_and_c1_reasons():
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 88  # bumped: XcheckStraddleStop (S2b), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 89  # bumped: CondClauseNotRebased (B-F), ")
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
     assert "; was 77: A4 C3b-1: " in line

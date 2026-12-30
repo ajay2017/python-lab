@@ -5391,9 +5391,18 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             if not (isinstance(_fd_px, (int, float)) and math.isfinite(_fd_px) and _fd_px > 0):
                 _fpr = _port_rows(port_df, _ft)
                 _fd_px = _f(_fpr["Price"].iloc[0], None) if not _fpr.empty else None
+            # B-F (FixedFloorUnreadNoRider): the floor's own "if you already sold" rider (the split
+            # rider when the net carries one, else the unread rider for an unreadable journal), so
+            # a floor that wins the fold puts it on the Act card (`act_trim_fold` reads it).
+            _fd_rider = None
+            if _fd_net is not None:
+                _fd_rider = _fd_net.get("rider")
+                if not _fd_rider and _fd_state == fixed_trim_session.UNREAD:
+                    _fd_rider = fixed_trim_session.unread_rider(_ft, _fd_net["when"])
             _fold_extra[_ft] = [{
                 "reason_key": "deterioration_floor",
                 "trim_shares": _fd_n,
+                **({fixed_trim_session.RIDER_KEY: _fd_rider} if _fd_rider else {}),
                 # No price, or a Price of 0, gives no dollar figure (R4 C7: it read 0.0).
                 "trim_dollars": (round(_fd_n * _fd_px, 0)
                                  if _fd_px is not None and math.isfinite(_fd_px)

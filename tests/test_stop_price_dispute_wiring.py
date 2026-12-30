@@ -79,10 +79,10 @@ def test_both_brief_builds_pass_the_disputes():
 def test_the_schema_line_is_bumped_with_the_reason_and_the_old_chain():
     line = next(ln for ln in _APP.splitlines()
                 if ln.strip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.strip().startswith(
-        "_SYNTH_SCHEMA_VER = 88  # bumped: XcheckStraddleStop (S2b), ")
+    # 88 -> 89 by CondClauseNotRebased (B-F): this commit's reason is kept as "was 88"
+    assert "; was 88: XcheckStraddleStop (S2b), " in line
     assert "; was 87: FallingNameEnterNow D1 C3+C4, " in line
-    reason = line.split("# bumped: ", 1)[1].split("; was 87: ", 1)[0]
+    reason = line.split("; was 88: ", 1)[1].split("; was 87: ", 1)[0]
     assert ";" not in reason
 
 

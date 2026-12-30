@@ -62,6 +62,7 @@ KIND_TRIM = "sell_signal"
 KIND_EXIT = "sell_signal_exit"
 REPORT_EXIT_KEY = "report_exit_if_unreported"    # the conditional "sell all m" (Strong Sell, MAYBE)
 REPORT_TRIM_KEY = "report_trim_if_unreported"    # the conditional "sell k more" (Sell, MAYBE)
+FOLD_TAIL_KEY = "fold_tail"                      # {cond, su_clause, rider, trigger_swap}: what a grown card re-says (B-F)
 DONE_KEY = "sell_signal_done"                    # Brief key: list[str] done lines
 SUBSHARE_KEY = "sell_signal_subshare"            # Brief key: list[str] no-card lines
 
@@ -437,25 +438,41 @@ def _definite_card(t, row, d, cond_stop, stop_usable, now_et, by):
     folded = (f"Trim {t} {dl}: its composite score is in the Sell zone and it {reports}."
               if win50 else f"Trim {t}: its composite score is in the Sell zone.")
     extra = ""
+    cond_spec = su_clause = None
     if maybe:
         extra += _clause(d, now_et)
+        c0 = d.get("cond")
+        if c0:
+            # B-F: the leg as built for THIS card's n, so a fold that grows the card re-bases it
+            cond_spec = {"kind": c0["kind"], "shares": c0["shares"], "deadline": dl,
+                         "ahead": bool(d.get("ahead")), "by": by, "more": _more(d), "n": n}
     elif d.get("unconfirmed"):
-        extra += _SU_CLAUSE.format(t=t)
+        su_clause = _SU_CLAUSE.format(t=t)
+        extra += su_clause
     rider = d.get("rider")
     if rider:
         extra += f" {rider}"
     sell = f"Sell {by}."
+    trigger_swap = None
     if cond_stop or not stop_usable:
         trigger = sell
     elif maybe:
         trigger = f"{sell} If it has already reported, {_REST_STAYS[:1].lower()}{_REST_STAYS[1:]}"
+        # B-F: a fold that grows the card past the pre-report target drops the leg, and the
+        # "if it has already reported" variant then says the plain trigger (`apply_payload`)
+        trigger_swap = {"maybe": trigger, "plain": f"{sell} {_REST_STAYS}"}
     else:
         trigger = f"{sell} {_REST_STAYS}"
     card = _base(t, row)
     card.update(kind=KIND_TRIM,
                 action=("TRIM — Sell signal before earnings" if win50 else "TRIM — Sell signal"),
                 directive=directive + extra, trigger=trigger, trim_shares=n, trim_pct=pct)
-    card["directive_folded"] = folded + extra
+    # B-F (CondClauseNotRebased): the size-free text WITHOUT the clause / rider; they ride in
+    # `fold_tail`, which `act_trim_fold.apply_payload` re-bases when a larger trim grows the card.
+    # The unfolded `directive` above is unchanged.
+    card["directive_folded"] = folded
+    card[FOLD_TAIL_KEY] = {"cond": cond_spec, "su_clause": su_clause, "rider": rider or None,
+                           "trigger_swap": trigger_swap}
     cond = d.get("cond")
     if cond:
         key = REPORT_EXIT_KEY if cond["kind"] == "exit" else REPORT_TRIM_KEY
@@ -500,15 +517,17 @@ def done_text(ctx, other_sale=(), conditional=()):
 def fold_conditional(det_card, cond_card) -> dict:
     """The deterioration TRIM card with a conditional-only Sell card's leg riding on it (one name,
     one card; `daily_briefing._consolidate_act_today`). A copy, never a mutation. The leg is the
-    clause sentence appended to `directive` and `directive_folded` plus the same report key a
-    definite Sell card carries. One pre-report sale target, never two stacked: an exit leg is
-    unchanged ("sell all m"); a trim leg of k becomes k - d ("sell k - d more") when the card
-    already sells d whole shares, and no clause and no key when k - d < 1; an unreadable d keeps
-    k. The conditional stop's ("watch the close") sentence, which `conditional_exit.fold` put on
-    the conditional card, is carried over once (same `stop_watch` shape, text appended to the
-    `trigger`); a card that already has its own `stop_watch` keeps it. Never raises: on any error it returns the card unchanged with `sell_signal_fold_error`
-    set, and the consolidation then keeps BOTH cards (the one sanctioned two-card case: it fails
-    toward showing every sale)."""
+    clause sentence appended to `directive` (and carried structured in `fold_tail`, which
+    `act_trim_fold.apply_payload` re-bases if a larger trim grows the card; the size-free
+    `directive_folded` is left clause-free) plus the same report key a definite Sell card
+    carries. One pre-report sale target, never two stacked: an exit leg is unchanged ("sell all
+    m"); a trim leg of k becomes k - d ("sell k - d more") when the card already sells d whole
+    shares, and no clause and no key when k - d < 1; an unreadable d keeps k. The conditional
+    stop's ("watch the close") sentence, which `conditional_exit.fold` put on the conditional
+    card, is carried over once (same `stop_watch` shape, text appended to the `trigger`); a card
+    that already has its own `stop_watch` keeps it. Never raises: on any error it returns the
+    card unchanged with `sell_signal_fold_error` set, and the consolidation then keeps BOTH
+    cards (the one sanctioned two-card case: it fails toward showing every sale)."""
     try:
         c = cond_card["sell_signal_cond"]
         kind, k = c["kind"], c["shares"]
@@ -519,12 +538,14 @@ def fold_conditional(det_card, cond_card) -> dict:
             out["stop_watch"] = dict(sw)
             trig = str(out.get("trigger") or "").strip()
             out["trigger"] = f"{trig} {sw['text']}".strip()
+        base = 0
         if kind == "trim":
             k = _valid_n(k)
             if k is None:
                 raise ValueError("unreadable conditional trim")
             d = _valid_n(det_card.get("trim_shares"))
             if d is not None:
+                base = d
                 k -= d
                 more = True            # the card sells d now: this is "k' more"
                 if k < 1:
@@ -534,9 +555,14 @@ def fold_conditional(det_card, cond_card) -> dict:
         clause = clause_text(kind, None if kind == "exit" else k, deadline=c["deadline"],
                              ahead=c["ahead"], by=c["by"], more=more)
         out["directive"] = (det_card.get("directive") or "") + clause
-        folded = det_card.get("directive_folded")
-        if isinstance(folded, str):
-            out["directive_folded"] = folded + clause
+        # B-F: the clause is NOT baked into `directive_folded` (the size-free text a grown card
+        # starts from); the leg rides in `fold_tail` with the base d this card sells, so
+        # `act_trim_fold.apply_payload` re-bases "more" to (d + k') - D. `directive` is unchanged.
+        out[FOLD_TAIL_KEY] = {
+            "cond": {"kind": kind, "shares": None if kind == "exit" else k,
+                     "deadline": c["deadline"], "ahead": c["ahead"], "by": c["by"],
+                     "more": more, "n": base},
+            "su_clause": None, "rider": None}
         key = REPORT_EXIT_KEY if kind == "exit" else REPORT_TRIM_KEY
         out[key] = {"shares": k, "deadline": c["deadline"]}
         return out

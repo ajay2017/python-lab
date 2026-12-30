@@ -865,10 +865,11 @@ def test_synth_schema_version_is_bumped_for_report_day_ahead():
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
     # 76 -> 77 by A4 C3b-1; FixedPctTrimRepeatsAfterLog C1's entry is now "was 76:"
     # 77 -> 78 by FixedPct C2; A4 C3b-1's entry is now "was 77:"
-    assert m and int(m.group(1)) == 88   # 87 -> 88 by XcheckStraddleStop (S2b); 86 -> 87 by FallingNameEnterNow D1 C3+C4; 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3
+    assert m and int(m.group(1)) == 89   # 88 -> 89 by CondClauseNotRebased (B-F); 87 -> 88 by XcheckStraddleStop (S2b); 86 -> 87 by FallingNameEnterNow D1 C3+C4; 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3
     # 79 -> 80 by A6 C2: its reason is first (the pattern's group 2 runs to the first colon, so it
     # carries the "; was 79" link text); SellSignalEitherOr's entry is now "was 79:"
-    assert m.group(2).startswith("XcheckStraddleStop (S2b), ")   # 87 -> 88 by it; FallingNameEnterNow D1 C3+C4 is now "was 87:"
+    assert m.group(2).startswith("CondClauseNotRebased (B-F), ")   # 88 -> 89 by it; XcheckStraddleStop (S2b) is now "was 88:"
+    assert "; was 88: XcheckStraddleStop (S2b), " in src
     assert "; was 87: FallingNameEnterNow D1 C3+C4, " in src
     assert "; was 86: WithheldCompositeSellUnchecked (S1), " in src   # 85 -> 86 by it; MacroTrimRepeatsAfterLog (S3) is "was 85:"
     assert "; was 85: MacroTrimRepeatsAfterLog (S3), " in src   # 84 -> 85 by it; BreachBuildMarginSplit (S2a) is "was 84:"

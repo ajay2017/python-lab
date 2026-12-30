@@ -168,9 +168,11 @@ def test_fold_matrix(names, act_kind, n_act):
         assert set(payloads) == {"AAA"}
         assert payloads["AAA"]["reason_key"] == reason
         assert payloads["AAA"]["trim_shares"] == m
+        # B-F: `fixed_pct` / `rider` say which rule won (the card's "already sold" rider follows it)
         assert set(payloads["AAA"]) == {"trim_shares", "trim_dollars", "from_weight",
                                         "target_weight", "reason_key", "directive_tail",
-                                        "why_tail"}
+                                        "why_tail", "fixed_pct", "rider"}
+        assert payloads["AAA"]["fixed_pct"] is (reason in ("lock", "deterioration_floor"))
         if reason in ("lock", "deterioration_floor"):
             assert payloads["AAA"]["target_weight"] is None
     # T's tagged cards read as today's reduced-name output: one stop-only card, nothing else.
@@ -697,7 +699,7 @@ def test_synth_schema_version_keeps_the_fold_note_in_its_history():
     # B-C3 bumped 32 -> 33; the fold note sits in the "was 32:" clause.
     assert "; was 32: a larger same-name Review trim" in _app_src()
     assert "reason_key (BriefSkipSizeBlind)" in _app_src()
-    assert "_SYNTH_SCHEMA_VER = 88  # bumped:" in _app_src()   # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert "_SYNTH_SCHEMA_VER = 89  # bumped:" in _app_src()   # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
 def test_min_trim_is_not_written_by_the_exit_signals_capture():
