@@ -2003,6 +2003,10 @@ _GATE_FILES = {
     # disputed last close is a watch that pauses adds); a wrong call sells on a data fault or hides a
     # real breach on 🔴 Act Today.
     "stock_analyzer/stop_price_dispute.py",
+    # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
+    # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
+    # name Grow holds today, or holds one Grow does not.
+    "stock_analyzer/grow_page_hold.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.
