@@ -1998,6 +1998,11 @@ _GATE_FILES = {
     # holds is stated with, on the email and the 📋 Watchlist page; a wrong call states a firm hold as a
     # check that couldn't run, or the reverse, on a surface the owner buys from.
     "stock_analyzer/grow_veto_kind.py",
+    # XcheckStraddleStop S2b (2026-12-30): decides a held stop whose two price sources disagree around
+    # it during the session (a close breach still sells and is never demoted; a live-only breach or a
+    # disputed last close is a watch that pauses adds); a wrong call sells on a data fault or hides a
+    # real breach on 🔴 Act Today.
+    "stock_analyzer/stop_price_dispute.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

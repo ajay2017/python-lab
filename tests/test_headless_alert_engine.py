@@ -1106,6 +1106,13 @@ _APP_ONLY_BRIEF_KWARGS = {
     # only words the Act Today stop-breach card; the cron emails only new_picks, so it
     # cannot change the email.
     "now_et",
+    # XcheckStraddleStop S2b (2026-12-30): held stops whose two price sources disagree around them,
+    # read from the app's own stamped cross-check (the cron never cross-checks held names). It
+    # only changes Act Today's stop cards, the review list and the add pause on HELD names; the
+    # cron emails only new_picks (never a held name), so it cannot change the email; None (the
+    # cron) leaves the Brief byte-identical. The email's own stop alerts judge the history close
+    # with no cross-check: register row EmailStopDisputeParity (H, lane B).
+    "stop_disputes",
     # (ClusterWeightUncapped C3 removed "group_read" from this set: the cron passes its own
     # correlated-group read, pinned in tests/test_group_cap_c2a.py and test_group_cap_c3.py.)
     # F-226 personalized-discovery badge (personalized_match); display only.

@@ -1158,10 +1158,13 @@ def test_app_memo_signature_ends_with_the_pace_term():
     # FixedPct C2: the fixed-trim pace term follows it and is the tuple's last element
     assert "fixed_trim_pace.memo_term(" in seg
     assert seg.index("risk_off_pace.pace_memo_term(") < seg.index("fixed_trim_pace.memo_term(")
-    # SellSignalEitherOr: the Sell-signal term follows it and is now the tuple's last element
+    # SellSignalEitherOr: the Sell-signal term follows it
     assert re.search(r"fixed_trim_pace\.memo_term\(.*?_sig_now\.date\(\)\),\s*", seg, re.S)
     assert seg.index("fixed_trim_pace.memo_term(") < seg.index("sell_signal_trim.memo_term(")
-    assert re.search(r"sell_signal_trim\.memo_term\(held_data, port_df\),\s*\)\s*\n", seg)
+    assert re.search(r"sell_signal_trim\.memo_term\(held_data, port_df\),\s*", seg)
+    # XcheckStraddleStop S2b: the stop-dispute term follows it and is now the tuple's last element
+    assert seg.index("sell_signal_trim.memo_term(") < seg.index("stop_price_dispute.memo_term(")
+    assert re.search(r"stop_price_dispute\.memo_term\(_stop_disputes\),\s*\)\s*\n", seg)
     assert "risk_off_session.memo_term(" in seg and seg.index("risk_off_session.memo_term(") < seg.index(
         "risk_off_pace.pace_memo_term(")
 

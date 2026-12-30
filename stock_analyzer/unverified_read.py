@@ -75,7 +75,7 @@ def xcheck_primary_source(bad):
     return None
 
 
-def xcheck_home_text(bad, when_phrase, primary_label):
+def xcheck_home_text(bad, when_phrase, primary_label, stop_lines=None):
     """The text under 🏠 Home's price-cross-check banner, or None when no row is usable.
 
     `when_phrase` is `session_label.move_when_phrase(now_et)` ("today", "in the last session
@@ -85,7 +85,13 @@ def xcheck_home_text(bad, when_phrase, primary_label):
     Rows whose two prior closes disagree (`prev_ok is False`) are left out of Day Shock and show
     an unverified day change on the Live Prices strip and the Holdings table; the sentence names
     them. The second sentence is said for every row: the stop, value and P&L stand, and so do
-    🔴 Act Today's calls (stop calls read the primary live price and the daily history)."""
+    🔴 Act Today's calls (stop calls read the primary live price and the daily history).
+
+    `stop_lines` (XcheckStraddleStop S2b; `stop_price_dispute.banner_lines`) is ``{ticker:
+    sentence}`` for the names whose stop sits between the two prices during the session. It is
+    used only for names that are also usable rows of `bad`, and only non-empty strings. The
+    endorsement is withheld for such a name, and that name gets 🔴 Act Today's stop call instead;
+    the other names keep it. No usable stop line leaves the text byte-identical."""
     try:
         rows = _usable(bad)
         if not rows:
@@ -101,11 +107,29 @@ def xcheck_home_text(bad, when_phrase, primary_label):
             parts.append(
                 f"{_join(prev)}'s move {when} is left out of Day Shock and the day change "
                 f"shown for {_it(len(prev))} while the two prior closes disagree.")
-        parts.append(
-            "For every name above, the stop, value and P&L stand as shown, and so do "
-            f"🔴 Act Today's calls on {_it(len(rows))}: stop calls are made on {label}'s live "
-            "price and the daily price history behind each stop. This banner clears when the "
-            "sources agree.")
+        lines = {}
+        if isinstance(stop_lines, dict):
+            for k, v in stop_lines.items():
+                t = _tick(k)
+                if t in rows and isinstance(v, str) and v.strip() and t not in lines:
+                    lines[t] = v.strip()
+        if not lines:
+            parts.append(
+                "For every name above, the stop, value and P&L stand as shown, and so do "
+                f"🔴 Act Today's calls on {_it(len(rows))}: stop calls are made on {label}'s live "
+                "price and the daily price history behind each stop. This banner clears when the "
+                "sources agree.")
+            return " ".join(parts)
+        rest = sorted(t for t in rows if t not in lines)
+        if rest:
+            parts.append(
+                f"For {_join(rest)}, the stop, value and P&L stand as shown, and so do "
+                f"🔴 Act Today's calls on {_it(len(rest))}: stop calls are made on {label}'s live "
+                "price and the daily price history behind each stop.")
+        disputed = sorted(lines)
+        parts.extend(lines[t] for t in disputed)
+        parts.append(f"The value and P&L shown for {_join(disputed)} stand. "
+                     "This banner clears when the sources agree.")
         return " ".join(parts)
     except Exception:
         return None

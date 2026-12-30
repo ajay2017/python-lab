@@ -8,7 +8,7 @@ of the two own-chart buckets lane B's C3 puts on every `_grow_today` return.
 * app.py: both boxes read their keys with isinstance checks (a key missing from a legacy cached brief
   renders nothing), both keys join `_grow_shown` (a held name is not also listed as an unevaluated
   lead) and the empty-state `_held_out_groups`, the held box passes `OWN_CHART_HELD_KW`, the unread
-  box `OWN_CHART_UNREAD_KW` plus a `clears_override`, `_SYNTH_SCHEMA_VER` is 87. The tests use the
+  box `OWN_CHART_UNREAD_KW` plus a `clears_override`, `_SYNTH_SCHEMA_VER` is 88. The tests use the
   SAME kwarg dicts app.py passes (the module's public constants).
 
 No network, no DB, no streamlit; app.py is never imported (its source is parsed).
@@ -259,12 +259,13 @@ def test_the_box_sits_after_the_price_held_box_and_escapes_dollars():
 
 def test_synth_schema_ver_is_87_and_names_the_new_keys_with_the_s1_reason_as_was_86():
     line = next(ln for ln in _APP.splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.startswith("    _SYNTH_SCHEMA_VER = 87  # bumped: FallingNameEnterNow D1 C3+C4, ")
+    assert line.startswith("    _SYNTH_SCHEMA_VER = 88  # bumped: XcheckStraddleStop (S2b), ")
     assert "deterioration_held_picks" in line and "deterioration_unread_picks" in line
     assert "every pick carries chart_read" in line
     assert "; was 86: WithheldCompositeSellUnchecked (S1), the Brief's sell_inputs carries composite_withheld" in line
     assert "; was 85: MacroTrimRepeatsAfterLog (S3), " in line
-    assert ";" not in line.split("bumped: ")[1].split("; was 86:")[0]
+    assert "; was 87: FallingNameEnterNow D1 C3+C4, " in line   # 87 -> 88 by XcheckStraddleStop (S2b)
+    assert ";" not in line.split("; was 87: ")[1].split("; was 86:")[0]
 
 
 # ── the User Guide paragraph ────────────────────────────────────────────────────────────────────

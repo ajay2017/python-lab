@@ -527,6 +527,15 @@ def crosscheck_against(source: str, ticker: str, primary_price: float,
     return result
 
 
+def _cent(v) -> "float | None":
+    """`v` rounded to the cent when it is a finite number above 0, else None. Never raises."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(x, 2) if math.isfinite(x) and x > 0 else None
+
+
 def _compare(primary_price, primary_pc, other_price, other_pc, *,
              other_bar_stale: bool = False) -> dict | None:
     """Build a cross-check result comparing one ticker's primary vs validator
@@ -538,6 +547,12 @@ def _compare(primary_price, primary_pc, other_price, other_pc, *,
     `validator_bar_stale`. The flags are decided on the UNROUNDED gaps; the stored
     `*_gap_pct` are rounded to 3 dp for display only (XcheckBuyHold C0 R2 / R7)."""
     result: dict = {"other_price": round(float(other_price), 2) if other_price else None}
+    # XcheckStraddleStop (S2b): each source's own price and prior close, to the cent like
+    # other_price, so a held stop can be judged against both readings of one measurement.
+    # Inputs only: the flags below are still decided on the unrounded values, unchanged.
+    result["primary_price"] = _cent(primary_price)
+    result["primary_pc"] = _cent(primary_pc)
+    result["other_pc"] = _cent(other_pc)
     ok, ran = True, False
     if primary_pc and other_pc:
         pg = abs(float(primary_pc) - float(other_pc)) / float(primary_pc) * 100

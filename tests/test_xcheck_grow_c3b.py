@@ -11,7 +11,7 @@ against stubs.
 * the memo: `_synth_hit` calls `price_check_run.memo_stale` OUTSIDE `_synth_sig`; BOTH stores of the
   memoised Brief (the MISS store and the composite-refresh rebuild) write `price_checked` AND
   `price_disputed_at_build` (a missing key reads stale on every rerun: a rebuild loop);
-* both Brief builds pass a stamped reader; `_SYNTH_SCHEMA_VER` is 87;
+* both Brief builds pass a stamped reader; `_SYNTH_SCHEMA_VER` is 88;
 * `_redeploy_buy_check` passes `price_check=` to `decide` and `price_held=` (from `price_held_for`)
   to `in_lane`; the 📋 Watchlist page reads its own price check for Grow Today lane names too and
   re-derives the lane from it;
@@ -244,7 +244,12 @@ def test_the_held_batch_is_one_stamped_cache_and_home_reads_it_by_the_shared_key
     assert _assign_value("_xc_key") is not None
     xcs = [ast.unparse(n.value) for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
            and any(isinstance(t, ast.Name) and t.id == "_xc" for t in n.targets)]
-    assert any("_cached_price_xcheck(_xc_key)" in x for x in xcs)
+    # XcheckStraddleStop (S2b): `_xc` is the `rows` of the ONE stamped read (`_xc_stamped`), the
+    # same derivation as `_cached_price_xcheck`
+    stamped = [ast.unparse(n.value) for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_xc_stamped" for t in n.targets)]
+    assert len(stamped) == 1 and "_cached_price_xcheck_stamped(_xc_key)" in stamped[0]
+    assert any("_xc_stamped['rows']" in x for x in xcs)
     assert not any("_cached_price_xcheck(tuple(" in x for x in xcs)
     for name in ("_cached_price_xcheck_stamped_ok", "_cached_price_xcheck_stamped"):
         fn = _fn(name)
@@ -259,7 +264,7 @@ def test_synth_schema_keeps_this_commits_reason_as_was_82_and_81_kept_as_was_81(
     # 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1), 86 -> 87 by FallingNameEnterNow D1 C3+C4: this commit's reason is "was 82"
     line = next(ln for ln in _src().splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
     m = re.match(r"\s*_SYNTH_SCHEMA_VER = (\d+)  # bumped: (.*)$", line)
-    assert m and m.group(1) == "87"
+    assert m and m.group(1) == "88"
     assert "; was 82: XcheckGrowTodaySize C3b, " in line
     assert "price_held_picks" in m.group(2).split("; was 82:")[1].split("; was 81:")[0]
     assert "; was 81: RiskAdvisorElevatedVsRoom C3, " in line

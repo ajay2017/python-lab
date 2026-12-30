@@ -457,3 +457,50 @@ def test_user_guide_states_the_new_banner_sentence():
     assert ("a red banner names the ticker and says that its stop, value, P&L and "
             "🔴 Act Today's calls stand as shown (stop calls use the primary source's live "
             "price) until the sources agree") in _APP
+
+
+# ═════════════════ XcheckStraddleStop (S2b): the stop line for a disputed stop ═════════
+_STOP_LINE = "MSFT's stop sale stands on Friday's close while the two sources disagree on its price (🔴 Act Today)."
+_PLAIN_TAIL = ("the stop, value and P&L stand as shown, and so do 🔴 Act Today's calls on {it}: "
+               "stop calls are made on Finnhub's live price and the daily price history behind "
+               "each stop.")
+
+
+def test_home_no_stop_lines_is_byte_identical_to_today():
+    bad = {"ANT": _row(prev_ok=False), "MSFT": _row(live_ok=False)}
+    base = uvr.xcheck_home_text(bad, "today", "Finnhub")
+    for sl in (None, {}, {"ANT": ""}, {"ANT": 5}, {"ZZZ": _STOP_LINE}, "x", []):
+        assert uvr.xcheck_home_text(bad, "today", "Finnhub", stop_lines=sl) == base, sl
+
+
+def test_home_mixed_plain_and_disputed_names():
+    bad = {"AAPL": _row(live_ok=False), "MSFT": _row(live_ok=False)}
+    t = uvr.xcheck_home_text(bad, "today", "Finnhub", stop_lines={"MSFT": _STOP_LINE})
+    assert t == (
+        "For AAPL, " + _PLAIN_TAIL.format(it="it") + " " + _STOP_LINE + " "
+        "The value and P&L shown for MSFT stand. This banner clears when the sources agree.")
+    _assert_clean(t)
+
+
+def test_home_all_names_disputed():
+    bad = {"MSFT": _row(live_ok=False), "AAPL": _row(live_ok=False)}
+    sl = {"MSFT": _STOP_LINE, "AAPL": "AAPL's line."}
+    t = uvr.xcheck_home_text(bad, "today", "Finnhub", stop_lines=sl)
+    assert t == ("AAPL's line. " + _STOP_LINE + " "
+                 "The value and P&L shown for AAPL and MSFT stand. "
+                 "This banner clears when the sources agree.")
+    assert "stand as shown" not in t
+
+
+def test_home_stop_line_for_a_name_not_on_the_banner_is_ignored():
+    bad = {"AAPL": _row(live_ok=False)}
+    base = uvr.xcheck_home_text(bad, "today", "Finnhub")
+    assert uvr.xcheck_home_text(bad, "today", "Finnhub",
+                                stop_lines={"MSFT": _STOP_LINE}) == base
+
+
+def test_home_prev_close_sentence_stays_first_with_stop_lines():
+    bad = {"MSFT": _row(prev_ok=False)}
+    t = uvr.xcheck_home_text(bad, "today", "Finnhub", stop_lines={"MSFT": _STOP_LINE})
+    assert t.startswith("MSFT's move today is left out of Day Shock")
+    assert _STOP_LINE in t and t.index("left out of Day Shock") < t.index(_STOP_LINE)

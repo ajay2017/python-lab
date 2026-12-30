@@ -39,7 +39,9 @@ from stock_analyzer import breach_recovery
 from stock_analyzer import breach_retime
 from stock_analyzer import decision_bucket
 from stock_analyzer import macro_affected
+from stock_analyzer import session_phase
 from stock_analyzer.macro_release import refresh_macro_card
+from stock_analyzer.stop_price_dispute import RECORD_KEY as STOP_DISPUTE_KEY, VIEW_STATE as DISPUTED_STATE
 from stock_analyzer.util import stop_recovery_state
 
 
@@ -88,6 +90,23 @@ def is_offline_brief(brief) -> bool:
     return isinstance(brief, dict) and brief.get(OFFLINE_BRIEF_MARKER) is True
 
 
+def _dispute_holds(record, now) -> bool:
+    """True when a dispute record still holds at `now`: it is a dict and `now` is None (no
+    clock) or reads the OPEN phase of the session the record was built in (`today`). Never
+    raises."""
+    try:
+        if not isinstance(record, dict):
+            return False
+        if now is None:
+            return True
+        ph = session_phase.phase(now)
+        sess = ph.get("session")
+        return (ph["phase"] == session_phase.OPEN and sess is not None
+                and sess.isoformat() == record.get("today"))
+    except Exception:
+        return False
+
+
 def act_today_view(
     daily_brief: dict | None,
     brief_offline: bool,
@@ -119,7 +138,10 @@ def act_today_view(
     dict with keys:
       state     : "offline" | "clear" | "act"
       active    : list of items still counted as Act Today (post-demotion)
-      resolved  : stop_breach items demoted because live price has recovered
+      resolved  : stop_breach items demoted because live price has recovered (a stop_breach card
+                  carrying a price-dispute record, `stop_price_dispute.RECORD_KEY`, is never
+                  demoted while its build session is open or `now` is None; its `_breach_state`
+                  is then "disputed")
       aware     : the Monitoring / Awareness bucket (unaffected by demotion)
       n_active  : int, or None when state == "offline" (NOT checked this run
                   — never 0, which would mean "checked, nothing active")
@@ -172,6 +194,13 @@ def act_today_view(
                                 s = row["Stop"].iloc[0]
                                 stop_px = float(s) if pd.notna(s) else None
                 state = stop_recovery_state(gap, margin_pct)
+                # XcheckStraddleStop (S2b): a card built on a price dispute is judged on the close
+                # (or waits for today's close), never on the disputed live price: never demoted
+                # while the session it was built in is still open (or when no clock is given). A
+                # stale in-session Brief served after the close, or in a later session, demotes as
+                # before.
+                if _dispute_holds(item.get(STOP_DISPUTE_KEY), now):
+                    state = DISPUTED_STATE
                 lp_entry = lp.get(ticker)
                 item_copy = dict(item)
                 item_copy["_breach_state"] = state

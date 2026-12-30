@@ -312,6 +312,41 @@ def margin_close_breach(gap, row, now_et) -> bool:
         return False
 
 
+def row_breach_cause(row, now_et, *, last_close=None) -> "dict | None":
+    """`breach_cause` for a portfolio row at `now_et`, read the way `close_breached` reads it
+    (XcheckStraddleStop S2b): today = the ET day of `now_et`, expected_session = the previous
+    trading day. `last_close` (another source's close for the SAME session) replaces the row's
+    "Stop Last Close"; every other input is the row's. None for a clock that is not an aware
+    datetime, an after-close clock (the row cannot show today's close) or any exception.
+    Never raises."""
+    try:
+        p = session_phase.phase(now_et)["phase"]
+        if p in (session_phase.UNKNOWN, session_phase.AFTER_CLOSE):
+            return None
+        today = now_et.astimezone(ET).date()
+
+        def g(k):
+            try:
+                return _clean(row.get(k))
+            except Exception:
+                return None
+        return breach_cause(stop=g("Stop"),
+                            last_close=last_close if last_close is not None else g("Stop Last Close"),
+                            last_session=g("Stop Last Session"),
+                            expected_session=previous_trading_day(today),
+                            stop_type=g("Stop Type"), auto_stop=g("Auto Stop"),
+                            manual_set_at=g("Manual Stop Set At"), stop_since=g("Stop Since"),
+                            today=today, stop_basis=g("Stop Basis"), carried=g("Stop Carried"))
+    except Exception:
+        return None
+
+
+def close_label(d, today) -> str:
+    """Public wrapper of `_close_label`: "Monday's close" for the previous trading day, else
+    "the close on Thu Dec 3"; "the last close" when unreadable."""
+    return _close_label(d, today)
+
+
 def decide_for_row(row, now_et, *, stop=None) -> dict:
     """`decide` for a portfolio row (pandas Series or dict).
 

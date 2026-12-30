@@ -34,6 +34,7 @@ from stock_analyzer import trim_landing as _trim_landing   # R4 C8: where a whol
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-risk band, decided once
 from stock_analyzer import stop_breach_timing as _stop_breach_timing
+from stock_analyzer import stop_price_dispute as _stop_price_dispute
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
 from stock_analyzer import report_window as _report_window   # #25: has a name reporting today already reported?
@@ -3802,7 +3803,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                news_window_start_ts: float | None = None,
                news_window_label: str | None = None,
                skip_breach=None, now_et=None, fixed_trim=None,
-               sell_signal_view=None) -> list[dict]:
+               sell_signal_view=None, stop_disputes=None) -> list[dict]:
     """
     Build the Act Today list. Each item carries a structured directive so the
     UI renders a concrete ACT/Why/Trigger block (matching Review Before Close)
@@ -3856,6 +3857,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     sized trim (kind "sell_signal") and a Strong Sell inside the earnings window is a full exit
     (kind "sell_signal_exit"). A None view reads every name as an unconfirmed date: the trim,
     never an exit.
+
+    stop_disputes (XcheckStraddleStop S2b; `stop_price_dispute.disputed_stops`, None / {} = today's
+    behaviour): a held name whose two price sources disagree around its stop gets its section-1 card
+    from the record. A close breach still sells (`card` sell) and is built even when the live gap is
+    above the band. A live-only breach or a disputed last close is a watch-the-close card (`card`
+    watch). The item carries the record under `stop_price_dispute.RECORD_KEY`. A record whose card
+    can't be built falls back to today's build.
     """
     items: list[dict] = []
     _now = now_et if now_et is not None else _market_time.now_et()
@@ -3868,6 +3876,33 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             continue
         if skip_breach and str(row["Ticker"]).upper() in skip_breach:
             continue
+        # XcheckStraddleStop (S2b): the two price sources disagree around this stop during the
+        # session: the record decides the card (a close breach sells and is never demoted; a
+        # live-only breach or a disputed last close is a watch-the-close card). A record whose
+        # card can't be built falls through to today's build.
+        _dispute = (stop_disputes.get(str(row["Ticker"]).strip().upper())
+                    if isinstance(stop_disputes, dict) else None)
+        if isinstance(_dispute, dict):
+            _d_shares = _trim_sizing.exact_shares(row)
+            _d_parts = _stop_price_dispute.card_parts(
+                row, _dispute, _trim_sizing.fmt_shares(_d_shares), _now)
+            if _d_parts is not None:
+                items.append({
+                    "priority": "critical",
+                    "icon":     "🛑",
+                    "ticker":   row["Ticker"],
+                    "kind":     "stop_breach",
+                    "action":   _d_parts["action"],
+                    "directive": _d_parts["directive"],
+                    "why":      _d_parts["why"],
+                    "trigger":  _d_parts["trigger"],
+                    "weight":   _f(row.get("Weight (%)")),
+                    "pnl_pct":  _f(row.get("P&L (%)")),
+                    "shares":   _d_shares,
+                    "breach_timing": _d_parts["breach_timing"],
+                    _stop_price_dispute.RECORD_KEY: dict(_dispute),
+                })
+                continue
         # BreachBuildMarginSplit: a gap above zero but inside the recovery margin is still a
         # breach when the last completed close broke the stop (the view keeps it active).
         _margin_close = (gap > 0
@@ -4756,6 +4791,9 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         str(a.get("ticker", "")).upper() for a in (act_today or [])
         if a.get("kind") == "critical_news"
     }
+    # XcheckStraddleStop (S2b): a name with a price-dispute stop card (or a dispute rider folded
+    # onto its sell card) has its stop call on Act Today: no approaching-stop or at-risk item.
+    _dispute_names = _stop_price_dispute.disputed_tickers(act_today)
     _at_risk_aware: set = set()
     for _, row in port_df.iterrows():
         gap = _f(row.get("Gap to Stop (%)"), None)
@@ -4764,6 +4802,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         if not (0 < gap <= APPROACHING_STOP_GAP_PCT):
             continue
         ticker = str(row["Ticker"])
+        if ticker.upper() in _dispute_names:
+            continue
         # BreachBuildMarginSplit: a name whose stop breach stands inside the recovery margin
         # (gap above zero, last close at or below the stop) has its Act card: one name, one call.
         # Keyed on the same test the card was built on, so no other path changes.
@@ -5866,6 +5906,7 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
     breach = breach_recovery.breach_tickers(act)
     if not breach:
         return {}
+    # XcheckStraddleStop (S2b): no stop_disputes here: a dispute card is never demoted, so its alternates are never read (its name is in `breach` and skipped).
     _alt_ft = fixed_trim.fork() if isinstance(fixed_trim, fixed_trim_session.Ctx) else None
     try:
         act_alt = _act_today(
@@ -5937,6 +5978,7 @@ def build_daily_briefing(
     risk_off_signals: object | None = None,
     risk_off_signals_unread: bool = False,
     price_check_for: object | None = None,
+    stop_disputes: dict | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -6048,6 +6090,9 @@ def build_daily_briefing(
                      state (None) read nothing, so the G-37g trend-held population is never
                      changed by a price glitch. None (the default: not wired, tests, the cron
                      until C2) changes nothing but adds the always-present `price_held_picks` key.
+    stop_disputes:   optional (XcheckStraddleStop S2b) `stop_price_dispute.disputed_stops` output,
+                     passed to `_act_today`. None (the default, the cron and every caller before
+                     S2b) leaves the output byte-identical.
     corr_gate_wired: optional (entry-holds Batch A1, CorrNoneProceeds) passed straight
                      through to _grow_today (see its docstring): True arms the hold on an
                      add whose G-26 / G-25 correlation map is None. The default False
@@ -6187,7 +6232,8 @@ def build_daily_briefing(
                                 premortem_triggers=premortem_triggers,
                                 news_window_start_ts=_news_ts,
                                 news_window_label=_news_label,
-                                now_et=now_et, fixed_trim=_ft, sell_signal_view=_ssv)
+                                now_et=now_et, fixed_trim=_ft, sell_signal_view=_ssv,
+                                stop_disputes=stop_disputes)
             review = _review_list(port_df, news_items, macro_events, held_data, today,
                                   portfolio_value=portfolio_value, act_today=act,
                                   deterioration=deterioration,

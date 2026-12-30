@@ -397,3 +397,46 @@ def test_holiday_visit_with_last_session_row_dropped_is_stale(monkeypatch):
     rec = yfp.YFinanceProvider().live_prices(["T"])["T"]
     assert rec["bar_stale"] is True
     assert rec["prev_close"] is None
+
+
+# ── 8. XcheckStraddleStop (S2b): the row carries both sources' prices ─────────
+def test_compare_carries_both_prices_and_both_prior_closes():
+    res = orch._compare(98.5, 100.0, 98.0, 99.0)
+    assert res["primary_price"] == 98.5
+    assert res["primary_pc"] == 100.0
+    assert res["other_pc"] == 99.0
+    assert res["other_price"] == 98.0
+
+
+@pytest.mark.parametrize("bad", [None, 0, float("nan"), float("inf")])
+def test_compare_new_fields_are_none_for_an_unreadable_input(bad):
+    res = orch._compare(bad, 100.0, 98.0, 99.0)          # the prior-close leg still runs
+    assert res["primary_price"] is None
+    assert (res["primary_pc"], res["other_pc"]) == (100.0, 99.0)
+    res2 = orch._compare(104.0, 100.0, 98.0, bad)        # the live leg still runs
+    assert res2["other_pc"] is None and res2["primary_pc"] == 100.0
+    assert res2["primary_price"] == 104.0
+    assert orch._cent("x") is None
+
+
+def test_compare_new_fields_never_change_the_flags():
+    with_fields = orch._compare(104.0, 100.0, 100.0, 100.1)
+    assert (with_fields["prev_ok"], with_fields["live_ok"], with_fields["ok"]) == (
+        True, False, False)
+    assert round(with_fields["live_gap_pct"], 3) == with_fields["live_gap_pct"]
+
+
+def test_compare_other_bar_stale_still_carries_the_three_keys():
+    res = orch._compare(104.0, 100.0, 100.0, 100.1, other_bar_stale=True)
+    assert (res["primary_price"], res["primary_pc"], res["other_pc"]) == (104.0, 100.0, 100.1)
+    assert "live_ok" not in res and res["validator_bar_stale"] is True and res["ok"] is True
+
+
+def test_crosscheck_batch_row_carries_the_new_keys(monkeypatch):
+    fresh = _Fake("yahoo_finance", {"T": {"price": 98.0, "prev_close": 99.0, "change_pct": 0.1,
+                                          "fetched_at": "x", "source": "yahoo_finance",
+                                          "bar_date": "2026-12-28", "bar_stale": False}})
+    _chain(monkeypatch, _fh(104.0, 100.0), fresh)
+    row = orch.crosscheck_batch(["T"])["T"]
+    assert (row["primary_price"], row["primary_pc"], row["other_pc"]) == (104.0, 100.0, 99.0)
+    assert row["other_price"] == 98.0

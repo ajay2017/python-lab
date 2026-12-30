@@ -53,6 +53,7 @@ _SELL_KIND = "sell_signal"
 # it holds the `_SELL_KIND` slot of `owner_kind` (it never shares a name with a deterioration EXIT).
 _SELL_EXIT_KIND = "sell_signal_exit"
 _TRIM_KIND = "deterioration_trim"
+_DISPUTE_KEY = "stop_dispute"   # == stop_price_dispute.RECORD_KEY (test-pinned; no import: decision_bucket imports this module light)
 _OWNER_KINDS = (_EXIT_KIND, _SELL_KIND, _SELL_EXIT_KIND, _TRIM_KIND)
 # Cards that Log-this-sell offers a share count for (app.py, unchanged by this module).
 _LOGGABLE_KINDS = (_STOP_KIND, _EXIT_KIND, _SELL_EXIT_KIND)
@@ -168,7 +169,9 @@ def fold(items) -> list:
     deterioration TRIM, in that order), the stop item is dropped and the owner is returned as
     a COPY carrying ``stop_watch = {"breach_timing", "text"}`` with the text appended to its
     `trigger` (once: a second conditional stop on the name, or an owner already carrying a
-    `stop_watch`, adds no second rider). A conditional stop with no owner, any definite stop,
+    `stop_watch`, adds no second rider). A price-dispute watch (XcheckStraddleStop S2b, its item
+    carries `stop_dispute`) folds with `stop_price_dispute.rider_text` and keeps the record on the
+    `stop_watch`; a record whose rider is empty does not fold. A conditional stop with no owner, any definite stop,
     and every other item are kept as they are, in order. A name that also has a definite stop item is left alone.
     Inputs are never mutated; always returns a new list ([] for a non-list input). On any
     exception returns the items unchanged."""
@@ -188,7 +191,14 @@ def fold(items) -> list:
             owner = _pick_owner(src, tk)
             if owner is None:
                 continue
-            text = rider_text(it.get("breach_timing"))
+            dispute = it.get(_DISPUTE_KEY)
+            if isinstance(dispute, dict):
+                # XcheckStraddleStop (S2b): a price-dispute watch rides with its own sentence (no
+                # "went below the stop today": the primary may read above it). Empty = no fold.
+                from stock_analyzer import stop_price_dispute   # lazy, like stop_breach_timing
+                text = stop_price_dispute.rider_text(dispute)
+            else:
+                text = rider_text(it.get("breach_timing"))
             if not text:
                 continue
             base = folded.get(id(owner))
@@ -200,6 +210,8 @@ def fold(items) -> list:
                 drop.add(id(it))
                 continue
             base["stop_watch"] = {"breach_timing": it.get("breach_timing"), "text": text}
+            if isinstance(dispute, dict):
+                base["stop_watch"][_DISPUTE_KEY] = dict(dispute)
             trig = str(base.get("trigger") or "").strip()
             base["trigger"] = f"{trig} {text}".strip()
             folded[id(owner)] = base

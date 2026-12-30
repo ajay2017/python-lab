@@ -469,12 +469,15 @@ def test_the_memo_signature_carries_the_term_before_the_sell_signal_term_which_s
     assert 'withheld_sell_check.memo_term(_sell_inputs["composite_withheld"]),' in seg
     assert seg.index("macro_trim_pace.memo_term(") < seg.index("withheld_sell_check.memo_term(")
     assert seg.index("withheld_sell_check.memo_term(") < seg.index("sell_signal_trim.memo_term(")
-    assert re.search(r"sell_signal_trim\.memo_term\(held_data, port_df\),\s*\)\s*\n", seg)
+    # XcheckStraddleStop (S2b) appends its own term after it, so the sell-signal term is the
+    # second to last and the dispute term is last
+    assert re.search(r"sell_signal_trim\.memo_term\(held_data, port_df\),\s*(#[^\n]*\n\s*)*"
+                     r"stop_price_dispute\.memo_term\(_stop_disputes\),\s*\)\s*\n", seg)
 
 
 def test_the_schema_is_87_with_d1_c3_c4_first_and_this_reason_kept_as_was_86():
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 87  # bumped: FallingNameEnterNow D1 C3+C4, ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 88  # bumped: XcheckStraddleStop (S2b), ")
     assert "; was 86: WithheldCompositeSellUnchecked (S1), " in line   # 86 -> 87 by FallingNameEnterNow D1 C3+C4
     assert "; was 85: MacroTrimRepeatsAfterLog (S3), " in line
     assert "; was 84: BreachBuildMarginSplit (S2a), " in line
