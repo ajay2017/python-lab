@@ -496,6 +496,21 @@ def test_watchlist_mode_a_vetoed_emailed_name_is_never_a_size_and_a_vetoed_stran
     assert s["status"] == ps.NOT_IN_DAY_LIST and "its news reads negative" in s["note"]
 
 
+def test_watchlist_mode_a_vetoed_emailed_name_reads_the_items_own_call_not_only_its_lists():
+    # D1 C5 fix B1: the per-item override (a group item whose own check couldn't run is "no decision")
+    # reaches the withdrawn line too, as on the 📋 page; a composite below the Buy line is a firm hold
+    allocs = {"GU": _alloc(22), "CS": _alloc(10)}
+    cache, grow = _home(lane=_lane([]), allocs=allocs,
+                        group_held_picks=[{"ticker": "GU", "check": "group_unread"}],
+                        composite_skipped=[{"ticker": "CS", "composite_score": 58.0}])
+    out = _plan(cache, [_ask("GU"), _ask("CS")], mode="watchlist", allocs=allocs, grow=grow)
+    gu, cs = out["results"]["GU"], out["results"]["CS"]
+    assert gu["status"] == ps.HOME_WITHDRAWN and gu["ps"] is None
+    assert gu["note"].startswith("No decision on a size: ") and "correlated-group check couldn't run" in gu["note"]
+    assert cs["status"] == ps.HOME_WITHDRAWN and cs["ps"] is None
+    assert cs["note"].startswith("Not a buy today: ") and "below the buy line" in cs["note"]
+
+
 def test_watchlist_mode_released_comes_before_withdrawn():
     allocs = {"WD": _alloc(22, released="2026-12-28T15:00:00+00:00")}
     cache, grow = _home(lane=_lane([], withdrawn=[_wd("WD")]), allocs=allocs)

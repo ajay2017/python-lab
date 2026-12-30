@@ -130,6 +130,8 @@ from stock_analyzer import watchlist_lane
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import watchlist_lane_call   # WatchlistLaneCall: the D-B log line
 from stock_analyzer import email_day_call   # HeldDayEmailBuyWords: what the email states for the names it prints no size for
+from stock_analyzer import email_held_list   # D1 C5: the 📋 names the email is not buying, each with its call
+from stock_analyzer import watchlist_card_call   # D1 C5: `is_called`, for the held rows' decision
 from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import behind_close_guard
@@ -3481,6 +3483,10 @@ def _run_scan(now_et, force: bool) -> int:
     # was handled before this reorder.
     _wle_payload = None
     _wle_entries: list = []
+    # D1 C5: the held Ready cards and the unbuilt names the engine lists (None = couldn't be known, or
+    # the payload never carried them): the email lists them below its buy cards; they enter no gate
+    _wle_held = None
+    _wle_unbuilt = None
     _wle_outage_detail = None
     _wle_crashed = False
     try:
@@ -3524,6 +3530,8 @@ def _run_scan(now_et, force: bool) -> int:
             _wle_entries = _wle_payload.get("entries")
             if _wle_entries is None:
                 _wle_entries = []
+            _wle_held = _wle_payload.get("held_ready")      # D1 C5: keep None, never `or []`
+            _wle_unbuilt = _wle_payload.get("unbuilt")
     except Exception as _wle_err:
         _log(f"watchlist-entries: FAILED — {str(_wle_err)[:120]} — continuing "
              "(buy-list email unaffected).")
@@ -3605,6 +3613,13 @@ def _run_scan(now_et, force: bool) -> int:
     _hi_email = _leave_out_released(hi, _rel)
     _wle_entries = _leave_out_released(_wle_entries, _rel)
     _wle_released_n = _wle_n_listed - len(_wle_entries)
+    # D1 C5: a name the owner marked "Not buying today" is not listed as held either
+    if isinstance(_wle_held, list):
+        _wle_held = _leave_out_released(_wle_held, _rel)
+    if isinstance(_wle_unbuilt, list):
+        _wle_unbuilt = [_it["ticker"] for _it in _leave_out_released(
+            [{"ticker": _ub} for _ub in _wle_unbuilt], _rel)]
+    _pre_grow = list(_wle_entries)      # D1 C5: the entries `leave_out_grow_held` may drop, kept to word them
     # C5a: the email applies Grow Today's holds, exactly as 🏠 Home's Watchlist lane does
     # (`watchlist_lane.email_gate`): a name Grow holds (a per-name veto, a held day, or holds that
     # couldn't be read: fail closed, owner 12-27) is neither sized nor allocated nor listed, so Home
@@ -3635,6 +3650,13 @@ def _run_scan(now_et, force: bool) -> int:
         _sr_email = morning_email.watchlist_order(
             _sr_email, _wl_asset_types, watchlist_lane.TIER_STILL_READY)
     _grow_left_all = list(dict.fromkeys(_wle_grow_left + _sr_grow_left))
+    # D1 C5: every name Grow Today left out is LISTED (held or no decision, with Grow's own reason), never
+    # dropped silently. Display only: the gate, the budget and the sent names above are untouched.
+    _grow_items = email_held_list.grow_held(
+        email_held_list.left_out(
+            [_pre_grow, budget_room.drop_released(_sr_all, _rel)[0] if isinstance(_sr_all, list) else []],
+            _grow_left_all),
+        _grow_gate, payload.get("grow"))
     if _grow_left_all:
         _gw_why = (_grow_gate["state"] + (f": {_grow_gate['why']}" if _grow_gate.get("why") else "")
                    if _grow_gate["state"] != "ok" else "a per-name risk hold")
@@ -4092,6 +4114,25 @@ def _run_scan(now_et, force: bool) -> int:
             _sent_names = _names
             _wl_in_email = len(_wle_entries)
             html = None
+            # D1 C5 (Q2 b): the held 📋 list the email prints below its buy cards. Only when the Watchlist
+            # part is "ok" (any other state's box already says no name is listed: one statement), and only
+            # for a payload that carries the engine's `held_ready` key (a held_ready of None is "couldn't be
+            # listed", never an empty list). It never reaches the gate, the names, the fingerprint, the
+            # subject or the preview above.
+            _held_view = None
+            try:
+                if _wl_state == "ok" and isinstance(_wle_payload, dict) and "held_ready" in _wle_payload:
+                    _hv_cards = [] if _wle_held is None else _wle_held
+                    _hv_unbuilt = [] if _wle_unbuilt is None else _wle_unbuilt
+                    _held_view = email_held_list.listing(
+                        _hv_cards, _grow_items, _hv_unbuilt, held_unread=_wle_held is None,
+                        called=watchlist_card_call.is_called(_budget_for_email))
+                    _hv_line = email_held_list.summary_line(_held_view)
+                    if _hv_line:
+                        _log(_hv_line)
+            except Exception as _hv_err:
+                _held_view = None
+                _log(f"morning email: held list NOT built — {str(_hv_err)[:120]}")
             try:
                 subject, html = render_daily_action_email(
                     top_pick=top_pick,
@@ -4111,6 +4152,7 @@ def _run_scan(now_et, force: bool) -> int:
                     new_tags=_new_tags,
                     list_label="this email",
                     slot_time=budget_room.clock_et(now_et),
+                    watchlist_held=_held_view,
                     **_wl_kw,
                     **_unpriced_kw,
                 )
@@ -4151,8 +4193,15 @@ def _run_scan(now_et, force: bool) -> int:
                         watchlist_entries=[],
                         still_ready=None,
                         watchlist_state="render_crashed",
-                        unchecked_names=morning_email.buy_names(None, _wle_entries),
-                        unchecked_budget_counts=morning_email.sizes_shown(None, _wle_entries),
+                        # D1 C5: every 📋 name this email isn't showing (the held rows too)
+                        unchecked_names=list(dict.fromkeys(
+                            morning_email.buy_names(None, _wle_entries)
+                            + email_held_list.names(_held_view))),
+                        # N4: "although today's budget counts their sizes" is true of the entry names only,
+                        # never of a held / unbuilt name (no size is budgeted for it), so the clause is
+                        # dropped whenever a held / unbuilt name sits in the same box
+                        unchecked_budget_counts=(morning_email.sizes_shown(None, _wle_entries)
+                                                 and not email_held_list.names(_held_view)),
                         subject_line=subject,
                         preview_text=preview,
                         new_tags=None,

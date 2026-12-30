@@ -22,6 +22,7 @@ import pytest
 from stock_analyzer import budget_view as bv
 from stock_analyzer import buy_size as bs
 from stock_analyzer import daily_budget as dbud
+from stock_analyzer import grow_veto_kind as GVK
 from stock_analyzer import page_sizing as ps
 from stock_analyzer import watchlist_lane as wl
 from stock_analyzer import watchlist_mirror as wm
@@ -189,16 +190,17 @@ def test_not_in_list_each_veto_list_states_grows_reason_with_the_right_tone(key)
     # abstention, "No decision" by the top rule, so it joins the grey keys; `price_held_picks` stays
     # amber and `deterioration_held_picks` (a read of EXIT) is a firm amber hold.
     grey = key in ("sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
-                   "earnings_unknown_picks", "composite_skipped", "deterioration_unread_picks")
+                   "earnings_unknown_picks", "deterioration_unread_picks")
+    # D1 C5 fix (intended re-pin): `composite_skipped` (a composite below the Buy line) is a firm amber hold
     assert r["tone"] == ("grey" if grey else "amber")
     assert r["view"] == ("no_decision" if grey else "not_today")
     assert r["line"].startswith("No decision on a size: " if grey else "Not a buy today: ")
-    assert key in wm._VETO_REASON and wm._VETO_REASON[key] in r["line"]
+    assert key in GVK.VETO_WORDS and GVK.VETO_WORDS[key][1] in r["line"]
     assert "see 🏠 Home" not in r["line"] and "$" not in r["line"]
 
 
 def test_every_veto_key_has_a_reason():
-    assert set(wl.VETO_KEYS) <= set(wm._VETO_REASON)
+    assert set(wl.VETO_KEYS) <= set(GVK.VETO_WORDS)
 
 
 def test_not_in_list_never_raises():
@@ -524,4 +526,4 @@ def test_a_held_adds_other_views_are_untouched_by_the_session_clock():
 def test_no_literal_dollar_in_the_new_lines():
     for t in (et(2026, 12, 28, 9, 0), et(2026, 12, 28, 17, 0), et(2026, 12, 26, 9, 0)):
         assert "$" not in ps.session_hold(t)["title"]
-    assert not re.search(r"\$", wm._LINE_LATE_READY + wm._LINE_NO_DIGEST + "".join(wm._VETO_REASON.values()))
+    assert not re.search(r"\$", wm._LINE_LATE_READY + wm._LINE_NO_DIGEST + "".join(r for _k, r in GVK.VETO_WORDS.values()))

@@ -1076,6 +1076,7 @@ def render_daily_action_email(
     movers_line: "str | None" = None,
     exit_note: "str | None" = None,
     slot_time: "str | None" = None,
+    watchlist_held: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1159,6 +1160,13 @@ def render_daily_action_email(
     exits box, after its items, escaped here (the app's statement that a trim was already
     followed or is held). With no exit items the note prints once as a neutral muted line (never
     the red box). None / blank (the default) renders exactly as before.
+    `watchlist_held` (D1 C5, Q2 b): `email_held_list.listing`'s items, the 📋 names the email is not buying
+    today (a card a check holds, a name 🏠 Grow Today holds, the names whose data couldn't be loaded, or
+    the one line saying the list couldn't be built). They print as the LAST rows of the one 📋 group,
+    after the entry cards and the Still Ready line, each with the call and reason it was given and its own
+    pointer to 🏠 Grow Today: never a buy card's order, R:R, wash or chart lines. Display only: they are no
+    part of the subject, the preview, the dedup or any send decision. None / [] (the default) renders
+    exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1262,6 +1270,7 @@ def render_daily_action_email(
     # degraded wording (fit / beta leg missing) wins and the book-unpriced line is appended
     # to it; otherwise the plain unpriced box, as before 1c.
     _wl_entries = list(watchlist_entries) if watchlist_entries else []
+    _held_items = list(watchlist_held) if watchlist_held else []
     if watchlist_state == "ok" and _wl_entries:
         _notice_html = _watchlist_degraded_html(
             gate_degraded, fit_read, beta_read, book_unpriced_line, scope_note=_has_pick)
@@ -1358,15 +1367,17 @@ def render_daily_action_email(
     watchlist_html = ""
     if watchlist_state is not None:
         _tags_up = {str(k).strip().upper(): v for k, v in (new_tags or {}).items()}
-        if _wl_entries:
+        if _wl_entries or _held_items:
             # Neutral label (owner 2026-12-29, EmailUnsizedReadyOpenNow): each card states its own
             # decision (a buy with its order line, "not a buy today", "no decision"), so the block
-            # never says "ready to enter" above a card that isn't one. 🏠 Home's own label.
+            # never says "ready to enter" above a card that isn't one. 🏠 Home's own label. D1 C5: the
+            # count is every name the block lists (the entry cards plus the held rows).
             watchlist_html += (
                 '<div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:12px;'
                 'font-weight:700;letter-spacing:.4px;margin:18px 0 8px 0;'
                 'border-top:1px solid #292524;padding-top:12px">'
-                f'📋 FROM YOUR WATCHLIST ({len(_wl_entries)})</div>')
+                f'📋 FROM YOUR WATCHLIST ({len(_wl_entries) + _held_names_count(_held_items)})</div>')
+        if _wl_entries:
             watchlist_html += "".join(
                 _watchlist_card_html(
                     e, budget, wash_notes,
@@ -1380,6 +1391,8 @@ def render_daily_action_email(
                 'color:#9ca3af;font-size:12px">'
                 f"{_html.escape(_sr[0])}<span style='color:#e5e7eb;font-weight:600'>"
                 f"{_html.escape(_sr[1])}</span>{_html.escape(_sr[2])}</div>")
+        # D1 C5: the held rows are the LAST rows of the 📋 group (after every card and the Still Ready line)
+        watchlist_html += "".join(_watchlist_held_html(it, slot_time) for it in _held_items)
 
     # ── Section 3: the OTHER Grow Today picks (compact; C5c, HeldDayEmailBuyWords) ──────────────────
     # Grow Today's own Go picks after the #1 pick, decided one by one on their budget-adjusted size and
@@ -1461,16 +1474,26 @@ def render_daily_action_email(
     # lines (tone / macro / trades / trend reads) the standalone Watchlist email carried.
     _footer_lead = _footer_basis
     _entry_footer_html = ""
-    if watchlist_state is not None and _wl_entries:
-        _footer_lead = (_footer_lead + " " if _footer_lead else "") + (
-            "📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
-            "(score, entry zone, risk/reward, portfolio fit); you hold none of them.")
-        # C5d: the one pointer to the live re-check (Home's lane), shown only with Watchlist cards
+    if watchlist_state is not None and (_wl_entries or _held_items):
+        if _wl_entries:
+            # D1 C5: beside held rows the sentence names the entry cards, so it never reads as covering a
+            # held name (which did not clear the ENTER NOW checks); with none it is the unchanged text.
+            _cleared = (
+                "📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
+                "(score, entry zone, risk/reward, portfolio fit); you hold none of them."
+                if not _held_items else
+                "📋 Watchlist names "
+                + ", ".join(_html.escape(str(e.get("ticker") or "").strip()) for e in _wl_entries)
+                + " cleared the same ENTER NOW checks 📋 Watchlist applies "
+                "(score, entry zone, risk/reward, portfolio fit); you hold none of the names listed.")
+            _footer_lead = (_footer_lead + " " if _footer_lead else "") + _cleared
+        # C5d: the one pointer to the live re-check (Home's lane), shown only with Watchlist cards or
+        # held rows; the entry-check disclosure lines stay tied to the entry cards
         _entry_footer_html = (
             f'<div style="margin-top:6px">{_html.escape(morning_email.WATCHLIST_RECHECK_LINE)}</div>'
-            + "".join(
+            + ("".join(
                 f'<div style="margin-top:6px">{_html.escape(ln)}</div>'
-                for ln in email_footer_lines(entry_run)))
+                for ln in email_footer_lines(entry_run)) if _wl_entries else ""))
 
     if exits_partial and exit_alerts:
         _exit_source = ("Exit and stop checks shown above are partial (some could not run or "
@@ -1808,12 +1831,45 @@ def _pick_non_buy_html(tp: dict, call: dict, ticker: str, sector: str, score_str
     </div>"""
 
 
-def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time) -> str:
+def _held_names_count(items) -> int:
+    """How many names the held rows list: a card or grow row counts 1, the grouped "unbuilt" row counts
+    its tickers, the "unlisted" row none."""
+    n = 0
+    for it in items:
+        if isinstance(it, dict):
+            t = it.get("tickers")
+            n += len(t) if isinstance(t, (list, tuple)) else 0
+    return n
+
+
+def _watchlist_held_html(item: dict, slot_time) -> str:
+    """One held row of the 📋 group (D1 C5): a name the email is not buying today. A card / grow row
+    renders through the not-a-buy shell with its own call and pointer and none of the buy card's
+    extras; the "unbuilt" row is the same shell headed "NO DECISION · " + its tickers; the "unlisted"
+    row is one grey line. Everything interpolated is escaped."""
+    if item.get("source") == "unlisted":
+        return ('<div style="font-family:Arial,Helvetica,sans-serif;border-left:4px solid #9ca3af;'
+                'background:#1c1917;border-radius:0 6px 6px 0;padding:12px 16px;margin:0 0 10px 0;'
+                f'color:#9ca3af;font-size:13px">{_html.escape(str(item.get("line") or ""))}</div>')
+    _tl = item.get("tickers")
+    tickers = [str(t) for t in _tl] if isinstance(_tl, (list, tuple)) else []
+    call = {"kind": item.get("kind"), "badge": item.get("badge"), "tone": item.get("tone"),
+            "line": item.get("line")}
+    return _watchlist_non_buy_html(
+        {"ticker": ", ".join(tickers), "score": item.get("score")}, call, None, None, slot_time,
+        pointer=item.get("pointer"), extras=False)
+
+
+def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time,
+                            pointer: "str | None" = None, extras: bool = True) -> str:
     """The Watchlist card of a name that is not a sized buy (EmailUnsizedReadyOpenNow): a header that
     states the decision, the one decision line, the Grow Today pointer and an allowlist (R:R and its
     target note, "Not checked", the wash note, the chart-only deterioration caption). Everything
     else the buy card prints (the advisor summary, order line, risk, economics, capital basis, News
-    checked, the deferral line, the deterioration warning) is a buy's and never prints here."""
+    checked, the deferral line, the deterioration warning) is a buy's and never prints here.
+    D1 C5: `pointer` (None = the Grow Today pointer, as before) words the line under the decision; with
+    `extras` False (a held row) the allowlist above is dropped too: no R:R, target note, "Not checked",
+    wash note or chart caption."""
     ticker = _html.escape(str(e.get("ticker") or ""))
     score = e.get("score")
     accent = _NON_BUY_ACCENT.get(call["tone"], "#9ca3af")
@@ -1823,16 +1879,17 @@ def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time)
         # a snapshot of this run, and Home states the live one
         _clock = slot_time.strip() if isinstance(slot_time, str) else ""
         label = f"NOT A BUY AT {_html.escape(_clock)}" if _clock else "NOT A BUY TODAY"
-    rr = e.get("rr")
+    rr = e.get("rr") if extras else None
     rr_str = f"R:R {float(rr):.1f}:1" if rr is not None else ""
-    _rr_note = e.get("rr_target_note")
+    _rr_note = e.get("rr_target_note") if extras else None
     rr_note = _rr_note if isinstance(_rr_note, str) and _rr_note else ""
-    _unch = e.get("entry_unchecked")
+    _unch = e.get("entry_unchecked") if extras else None
     unch_txt = "; ".join(
         str(u.get("why")) for u in ([] if _unch is None else _unch)
         if isinstance(u, dict) and u.get("why"))
-    _chart = e.get("deterioration_chart_only")
+    _chart = e.get("deterioration_chart_only") if extras else None
     chart = _chart if isinstance(_chart, str) and _chart.strip() else ""
+    _pointer = morning_email._GROW_STATES_CALL if pointer is None else str(pointer)
     _new_tag_html = (
         '<span style="color:#38bdf8;font-weight:700">&nbsp;·&nbsp;'
         f'{_html.escape(str(new_tag))}</span>' if new_tag else '')
@@ -1844,11 +1901,11 @@ def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time)
             {(f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {composite_score_text(score)}/100</span>' if score is not None else '') + _new_tag_html}
           </div>
           <div style="color:#f1f5f9;font-size:13px;margin-top:6px">📐 {_html.escape(str(call["line"]))}</div>
-          <div style="color:#9ca3af;font-size:12px;margin-top:4px">{_html.escape(morning_email._GROW_STATES_CALL)}</div>
+          <div style="color:#9ca3af;font-size:12px;margin-top:4px">{_html.escape(_pointer)}</div>
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{rr_str}</div>' if rr_str else ''}
           {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
           {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
-          {_wash_note_html(wash_notes, e.get("ticker"))}
+          {_wash_note_html(wash_notes, e.get("ticker") if extras else None)}
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(chart)}</div>' if chart else ''}
         </div>"""
 

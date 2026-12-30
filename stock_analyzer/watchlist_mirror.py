@@ -25,7 +25,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from stock_analyzer import budget_view, buy_size, daily_budget, page_sizing, watchlist_lane
+from stock_analyzer import (budget_view, buy_size, daily_budget, grow_veto_kind, page_sizing,
+                            watchlist_lane)
 from stock_analyzer.market_time import ET
 
 BADGE_BUY = "Ready to Enter"
@@ -53,34 +54,9 @@ _LINE_NO_DIGEST = ("No decision on a size: 🏠 Home hasn't decided today's Watc
 _LINE_LATE_READY = ("Not a buy today: today's scan set the Watchlist buys without it (it turned "
                     "Ready, or joined your 📋 Watchlist, after that scan). The next scan decides it.")
 
-# Grow Today's own hold list -> the reason it states for a name (a plain restatement of the list's
-# own meaning, `daily_briefing.build_daily_briefing`). A list in `_GREY_VETO_KEYS` is a check that
-# couldn't run ("No decision"); every other list is a firm hold ("Not a buy today").
-_VETO_REASON = {
-    "macro_blocked_picks": "a macro-event check holds it",
-    "sector_blocked_picks": "its sector is over the cap",
-    "sector_unknown_picks": "its sector couldn't be classified",
-    "beta_blocked_picks": "the portfolio-beta check holds it",
-    "beta_unknown_picks": "the portfolio-beta check couldn't run",
-    "fit_unpriced_picks": "a holding in its sector couldn't be priced",
-    "earnings_unknown_picks": "its next earnings date couldn't be confirmed",
-    "earnings_waiting": "earnings are imminent, so it waits for the post-print setup",
-    "news_skipped": "its news reads negative",
-    "flat_day_held": "the flat-day check holds it",
-    "price_held_picks": "its two price sources disagree",
-    "deterioration_held_picks": "its own chart reads EXIT",
-    "deterioration_unread_picks": "its own chart couldn't be read",
-    "group_held_picks": "the correlated-group cap holds it",
-    "group_held_adds": "the correlated-group cap holds it",
-    "group_held_other": "the correlated-group cap holds it",
-    "composite_skipped": "its composite doesn't pass Grow Today's check",
-    "etf_screened_out": "the ETF screen holds it",
-    "trend_held_picks": "the S&P 500 trend holds new entries",
-}
-_GREY_VETO_KEYS = frozenset({"sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
-                             "earnings_unknown_picks", "composite_skipped",
-                             # D1 C3: a check that couldn't run (the firm EXIT hold is amber)
-                             "deterioration_unread_picks"})
+# Grow Today's own hold list -> the call and the reason it states for a name: `grow_veto_kind`'s table, the
+# SAME one the morning email's held list reads (D1 C5 fix B1). A check that couldn't run is "No decision";
+# every other list is a firm hold ("Not a buy today").
 
 
 def _tk(v) -> str:
@@ -115,19 +91,39 @@ def _veto_keys(grow) -> "dict | None":
     return out
 
 
+def _veto_calls(grow, keys) -> "dict | None":
+    """{TICKER: {"kind", "reason"}}: `grow_veto_kind.classify` of the FIRST list item that names each
+    veto-held ticker (the list `keys` names), so the per-item override (a group abstention, a fund's beta
+    that couldn't run, a news skip's own label) reaches the page. None when `keys` is None."""
+    if keys is None:
+        return None
+    out: dict = {}
+    for tk, key in keys.items():
+        lst = grow.get(key)
+        for it in (lst if isinstance(lst, list) else ()):
+            if isinstance(it, dict) and _tk(it.get("ticker")) == tk:
+                kind, reason = grow_veto_kind.classify(key, it)
+                out[tk] = {"kind": kind, "reason": reason}
+                break
+    return out
+
+
 def _unread(banner=None) -> dict:
     return {"state": watchlist_lane.STATE_UNREAD,
             "banner": banner if isinstance(banner, str) and banner.strip() else _LINE_UNREADABLE,
-            "withdrawn": {}, "cooled": {}, "no_decision": {}, "vetoes": None, "veto_keys": None}
+            "withdrawn": {}, "cooled": {}, "no_decision": {}, "vetoes": None, "veto_keys": None,
+            "veto_calls": None}
 
 
 def digest(grow) -> "dict | None":
     """The summary of Home's `grow["watchlist_lane"]` a page needs to word a name with no size:
     ``{"state", "banner", "withdrawn": {T: {"line", "reserved_shares"}}, "cooled": {T: {"line"}},
-    "no_decision": {T: {"line", "emailed"}}, "vetoes": [T, ...] | None, "veto_keys": {T: list_key} | None}``.
+    "no_decision": {T: {"line", "emailed"}}, "vetoes": [T, ...] | None, "veto_keys": {T: list_key} | None,
+    "veto_calls": {T: {"kind", "reason"}} | None}``.
     Lines come verbatim from the lane's entries. `vetoes` / `veto_keys` mirror
     `watchlist_lane.grow_vetoes`: None when Grow Today's holds can't be read, never an empty
-    container for a failed read; `veto_keys` names the FIRST `VETO_KEYS` list that holds each name.
+    container for a failed read; `veto_keys` names the FIRST `VETO_KEYS` list that holds each name and
+    `veto_calls` its `grow_veto_kind.classify` call (None with `veto_keys`; absent on an older digest).
     None when `grow` isn't a dict or has no `watchlist_lane` key (the lane isn't wired); the "unread"
     shape for a malformed lane. Never raises."""
     try:
@@ -148,7 +144,8 @@ def digest(grow) -> "dict | None":
         return {"state": lane["state"],
                 "banner": lane.get("banner") if isinstance(lane.get("banner"), str) else None,
                 "withdrawn": withdrawn, "cooled": cooled, "no_decision": no_dec,
-                "vetoes": sorted(vetoes) if vetoes is not None else None, "veto_keys": keys}
+                "vetoes": sorted(vetoes) if vetoes is not None else None, "veto_keys": keys,
+                "veto_calls": _veto_calls(grow, keys)}
     except Exception:
         return _unread()
 
@@ -190,12 +187,17 @@ def _line_of_entry(d, group, t) -> "str | None":
     return line if isinstance(line, str) else None
 
 
-def veto_line(key) -> dict:
+def veto_line(key, call=None) -> dict:
     """``{"line", "tone", "view"}`` for a name Grow Today holds through its `key` list: grey "No
     decision" for a check that couldn't run, amber "Not a buy today" for a firm hold; each states
-    Grow Today's own reason for that list."""
-    why = _VETO_REASON.get(key, "it is on one of its hold lists")
-    if key in _GREY_VETO_KEYS:
+    Grow Today's own reason for that list. `call` is the digest's `veto_calls` entry for the name
+    (``{"kind", "reason"}``, the per-item override of `grow_veto_kind.classify`); a missing or malformed
+    one reads the list's own call and reason."""
+    kind, why = grow_veto_kind.classify(key)
+    if (isinstance(call, dict) and call.get("kind") in (KIND_NOT_TODAY, KIND_NO_DECISION)
+            and isinstance(call.get("reason"), str) and call["reason"].strip()):
+        kind, why = call["kind"], call["reason"].strip()
+    if kind == KIND_NO_DECISION:
         return {"line": f"No decision on a size: 🏠 Grow Today couldn't clear it ({why}).",
                 "tone": TONE_GREY, "view": KIND_NO_DECISION}
     return {"line": f"Not a buy today: 🏠 Grow Today holds it ({why}).",
@@ -245,7 +247,8 @@ def not_in_list(digest_, ticker, cache) -> dict:
             return {"line": n, "tone": TONE_GREY, "view": KIND_NO_DECISION}
         keys = d.get("veto_keys")
         if isinstance(keys, dict) and t in keys:
-            return veto_line(keys[t])
+            calls = d.get("veto_calls")
+            return veto_line(keys[t], calls.get(t) if isinstance(calls, dict) else None)
         return {"line": _LINE_LATE_READY, "tone": TONE_AMBER, "view": KIND_NOT_TODAY}
     except Exception:
         return {"line": _LINE_NO_DIGEST, "tone": TONE_GREY, "view": KIND_NO_DECISION}

@@ -1991,6 +1991,13 @@ _GATE_FILES = {
     # date or line hides an unprotected buy or a book-wide buy hold.
     "stock_analyzer/listing_age.py",
     "stock_analyzer/young_listing.py",
+    # D1 C5 (2026-12-29, FallingNameEnterNow): words and orders the 📋 names the morning email lists but
+    # does not buy; a wrong line states a hold that isn't there, hides one, or reads as a buy offer.
+    "stock_analyzer/email_held_list.py",
+    # D1 C5 fix B1 (2026-12-30): the one call ("not a buy" / "no decision") and reason a name Grow Today
+    # holds is stated with, on the email and the 📋 Watchlist page; a wrong call states a firm hold as a
+    # check that couldn't run, or the reverse, on a surface the owner buys from.
+    "stock_analyzer/grow_veto_kind.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

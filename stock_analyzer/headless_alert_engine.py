@@ -65,6 +65,7 @@ from stock_analyzer import macro_read
 from stock_analyzer import market_trend
 from stock_analyzer import market_trend_fetch
 from stock_analyzer import watchlist_lane   # WatchlistLaneCall: the Grow Today gate the capture tags from
+from stock_analyzer import watchlist_card_call   # D1 C5: `is_held_card`, the held 📋 names the email lists
 from stock_analyzer import watchlist_lane_call as _wlc   # the lane-call vocabulary + the D-B reader
 from stock_analyzer import trend_hold
 from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the correlated-group cap on the cron
@@ -1867,7 +1868,18 @@ def compute_watchlist_entries(
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
     "enter_now_capture_error": str | None, "beta_unread_why": str | None,
-    "portfolio_beta": float | None}.
+    "portfolio_beta": float | None, "held_ready": [card, ...] | None,
+    "unbuilt": [ticker, ...] | None}.
+
+    `held_ready` / `unbuilt` (D1 C5, Q2 b, display only: the morning email lists them, the run record
+    stores their tickers; nothing here sends, sizes, captures or holds): `held_ready` = the HELD Ready
+    cards (`watchlist_card_call.is_held_card`: ENTRY_HELD, or a NEAR_ENTRY fit / R:R / group downgrade)
+    of the email-eligible population (not owned, not under a protective call, not sold today, not a
+    scanner-Go pick), once per ticker, the card dicts themselves; `unbuilt` = the sorted tickers of the
+    same population whose bundle load or card build failed, or whose card is DATA_UNAVAILABLE. Both are
+    None -- never [] -- under the same unknown conditions as `trend_held` (prior list unread / protective
+    check failed / sold-today unread), when the listing itself raised (reported in `errors`), and on
+    `db_unavailable`; `[]` = checked, none (also an empty watchlist).
 
     `trend_held` / `scanner_go_ready` / `asset_types` (BuyWindowSplit Part 2 C2, the scan's
     Watchlist run record; a shadow write, no email, size or call reads them): `trend_held` = the
@@ -2017,6 +2029,7 @@ def compute_watchlist_entries(
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
                 "trend_held": None, "scanner_go_ready": None, "asset_types": None,
                 "enter_now_capture_error": None, "beta_unread_why": None,
+                "held_ready": None, "unbuilt": None,   # D1 C5
                 "portfolio_beta": None}
     watchlist = [str(t).strip().upper() for t in watchlist if str(t).strip()]
     if not watchlist:
@@ -2026,6 +2039,7 @@ def compute_watchlist_entries(
                 "entries_unchecked": None, "n_ready_new": 0,
                 "trend_held": [], "scanner_go_ready": [], "asset_types": {},
                 "enter_now_capture_error": None, "beta_unread_why": None,
+                "held_ready": [], "unbuilt": [],   # D1 C5
                 "portfolio_beta": None}
 
     # Held-ticker set — read directly, decoupled from the heavier bundle/
@@ -2045,6 +2059,7 @@ def compute_watchlist_entries(
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
                 "trend_held": None, "scanner_go_ready": None, "asset_types": None,
                 "enter_now_capture_error": None, "beta_unread_why": None,
+                "held_ready": None, "unbuilt": None,   # D1 C5
                 "portfolio_beta": None}
     held_set = (
         {str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()}
@@ -2238,12 +2253,16 @@ def compute_watchlist_entries(
     # scan-log count only (nothing here reads it for a decision).
     _earnings_state_map: dict = {}
     _earnings_reason_map: dict = {}   # buy-check C3a: why a failed read failed (log only)
+    # D1 C5: the names whose bundle load or card build failed, or whose card is DATA_UNAVAILABLE (the
+    # email lists them as "no decision"; nothing else reads this list)
+    _unbuilt: list = []
     for t in watchlist:
         try:
             data = load_bundle(t, "6mo", spy_df=spy_for_bundles, rfr=rfr)
         except Exception as e:
             errors.append(f"{t}: bundle load failed ({e})")
             _news_status_map[str(t)] = None
+            _unbuilt.append(str(t).strip().upper())
             continue
         _news_status_map[str(t)] = {
             "news_status": data.get("news_status") if isinstance(data, dict) else None}
@@ -2339,8 +2358,11 @@ def compute_watchlist_entries(
                         _price_unchecked_wl.append(_t_key)
         except Exception as e:
             errors.append(f"{t}: recommendation build failed ({e})")
+            _unbuilt.append(_t_key)
             continue
         all_cards.append(card)
+        if card.get("action") == "DATA_UNAVAILABLE":
+            _unbuilt.append(_t_key)
         # ENTRY_HELD (held by the shared entry check) is deliberately NOT here:
         # it is never captured as enter_now, emailed or allocated.
         if card.get("action") == "ENTER_NOW":
@@ -2782,15 +2804,18 @@ def compute_watchlist_entries(
     # Display / record only: nothing here sends, sizes, captures or holds.
     _scanner_go_ready = None
     _trend_held = None
+    _held_ready = None      # D1 C5: the held Ready cards the email lists (None = couldn't be known)
+    _unbuilt_ok = None      # D1 C5: the names that couldn't be built (None = couldn't be known)
     _asset_types = {k: v.get("asset_type") for k, v in bundle_map.items()}
-    if not (prior_tickers is None or protective_check_failed or sold_today is None):
-        def _tk_of(c):
-            return str(c.get("ticker", "")).strip().upper()
 
-        def _pop_ok(c):   # the shared population filters: not held / protective / sold today
-            k = _tk_of(c)
-            return bool(k) and k not in held_set and k not in protective_tickers \
-                and k not in sold_today
+    def _tk_of(c):
+        return str(c.get("ticker", "")).strip().upper()
+
+    def _pop_ok(c):   # the shared population filters: not held / protective / sold today
+        k = _tk_of(c)
+        return bool(k) and k not in held_set and k not in protective_tickers \
+            and k not in sold_today
+    if not (prior_tickers is None or protective_check_failed or sold_today is None):
         try:
             _scanner_go_ready = sorted({_tk_of(c) for c in qualifying
                                         if _pop_ok(c) and _tk_of(c) in scanner_go})
@@ -2816,6 +2841,26 @@ def compute_watchlist_entries(
             _scanner_go_ready = None
             _trend_held = None
             errors.append(f"trend-held / scanner-Go list failed ({e})")
+        # D1 C5 (Q2 b): the HELD Ready cards of the same population (each once, the card itself) and the
+        # names that couldn't be built. Its own try: a failure here is None for both, never a crash and
+        # never a change to the lists above. Display only.
+        try:
+            _seen_held: set = set()
+            _hr: list = []
+            for c in all_cards:
+                k = _tk_of(c)
+                if (watchlist_card_call.is_held_card(c) and _pop_ok(c) and k not in scanner_go
+                        and k not in _seen_held):
+                    _seen_held.add(k)
+                    _hr.append(c)
+            _unbuilt_ok = sorted({t for t in _unbuilt if t and t not in held_set
+                                  and t not in protective_tickers and t not in sold_today
+                                  and t not in scanner_go})
+            _held_ready = _hr
+        except Exception as e:
+            _held_ready = None
+            _unbuilt_ok = None
+            errors.append(f"held-ready list failed ({e})")
 
     # WatchlistQuietFailures: typed so the cron fails the lane without parsing `errors`.
     # `entries_unchecked` = the reads that failed and held the WHOLE email-eligible set out
@@ -2863,6 +2908,9 @@ def compute_watchlist_entries(
         # ticker -> asset type map the run record reads. None = could not be known.
         "trend_held": _trend_held, "scanner_go_ready": _scanner_go_ready,
         "asset_types": _asset_types,
+        # D1 C5 (Q2 b), additive, display only: the held Ready cards the morning email lists and the
+        # names whose bundle / card couldn't be built. None = could not be known; [] = none.
+        "held_ready": _held_ready, "unbuilt": _unbuilt_ok,
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,
         # ClusterWeightUncapped C3, additive: the run's group read ({"state", "reason",

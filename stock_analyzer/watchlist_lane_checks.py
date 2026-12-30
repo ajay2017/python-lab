@@ -22,6 +22,8 @@ payload:
     failed, yesterday's allocations couldn't be read (the D-B diff then read every prior name as
     seen), or today's tagging itself failed (every captured row reads grow_unread, so tomorrow may
     re-announce them). None of these marks `entries_unchecked` or changes the run record's state.
+  - `held_ready` (D1 C5): None with the key present while every suppressing read worked = the engine's
+    held-name listing itself raised; the email lists "no decision" for those names.
 `velocity_failure` -- premarket lane's acceleration check over WATCH names.
 """
 from __future__ import annotations
@@ -97,6 +99,16 @@ def lane_failures(wle_payload, crashed: bool) -> list[str]:
         if dnames:
             out.append(f"watchlist_deterioration_unread -- {', '.join(dnames)}: the own chart "
                        "couldn't be read; these names were held")
+        # D1 C5 (Q2 b): the held 📋 list couldn't be built (the engine's `held_ready` is None while every
+        # suppressing read worked: its own listing raised). The email then says "no decision" for the
+        # names a check holds, so the lane is red. The KEY must be present with None: a payload that
+        # never carried it (hand-built / older) adds no line, and the unknown-read states are already
+        # failed above (`entries_unchecked`) or are a db outage.
+        if ("held_ready" in wle_payload and wle_payload["held_ready"] is None
+                and isinstance(unchecked, list) and not unchecked
+                and wle_payload.get("reason") != "db_unavailable"):
+            out.append("watchlist_held_unlisted -- the 📋 names a check holds couldn't be listed "
+                       "(email says no decision)")
         return out
     except Exception:
         return []

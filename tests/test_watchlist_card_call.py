@@ -240,7 +240,9 @@ def test_t6_the_module_reads_no_clock_and_imports_only_the_allowed_modules():
         assert not any(banned in m.split(".") for m in mods), banned
     assert "now(" not in src and "today(" not in src and "utcnow" not in src
     stock = {m.split(".")[-1] for m in mods if m.startswith("stock_analyzer")}
-    assert stock <= {"stock_analyzer", "budget_view", "hold_reasons", "pick_order"}, stock
+    # D1 C5: the held branch reads the lane's classifier and the check names (all pure, no clock)
+    assert stock <= {"stock_analyzer", "budget_view", "hold_reasons", "pick_order",
+                     "group_cap", "own_chart_hold", "watchlist_lane"}, stock
 
 
 def test_t6_built_at_and_session_never_change_the_decision():

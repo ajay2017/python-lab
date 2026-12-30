@@ -729,7 +729,9 @@ def test_scan_emails_only_ready_names_and_allocates_only_them(monkeypatch):
     assert rc == 0
     assert budget_calls == [[("entry", "AAA")]]                 # BBB never allocated
     (label, html), = [s for s in sent if s[0] == "morning-action"]   # 1c: the ONE email
-    assert "AAA" in html and "BBB" not in html
+    # D1 C5 (Q2 b): the held name is LISTED below the buy card as not a buy (never sized, never allocated:
+    # `budget_calls` above), no longer dropped silently
+    assert "AAA" in html and "BBB" in html and "NOT A BUY AT" in html
     assert "Market tone at 9:45 AM ET: flat" in html
 
 

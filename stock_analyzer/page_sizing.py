@@ -491,7 +491,8 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
                     line, tone = w_digest[tk]["line"], "amber"
                     own_line = True
                 elif d_keys is not None and tk in d_keys:
-                    vl = watchlist_mirror.veto_line(d_keys[tk])
+                    d_calls = _digest_map(dg, "veto_calls")     # the per-item override (D1 C5 B1)
+                    vl = watchlist_mirror.veto_line(d_keys[tk], d_calls.get(tk) if d_calls else None)
                     line, tone = vl["line"], vl["tone"]
                 elif tk in price_held:
                     vl = watchlist_mirror.veto_line("price_held_picks")

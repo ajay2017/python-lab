@@ -20,6 +20,13 @@ one.
 None semantics. `state` is the decision; the lists carry it:
   * state "ok": `ready` / `trend_held` / `scanner_go_ready` are lists ([] = checked, none).
   * any other state: all three are None ("couldn't check"), never [].
+  * D1 C5 (Q2 b): `held_ready` is a fourth list, additive and OPTIONAL: the held Ready names the morning
+    email lists (the engine's held cards plus the names whose bundle / card couldn't be built), written
+    only by a payload that carries the engine's key. ok: a list ([] = checked, none held) or ABSENT (an
+    older record: "none listed", never unread); any other state: None. A malformed value is unreadable.
+    An item built from an UNBUILT name (its data / card couldn't be built at the scan) carries
+    `"unbuilt": True` (bool only; any other value is unreadable): `decide` states it "no decision", never
+    sized, whatever its live card says (D1 C5 fix B2; owner rule LateWatchlistAddNoSize, "keep rule").
 `decode_run` and `read_run` never return [] and never raise: anything unreadable (including a
 record whose lists don't match its state) is None / "unreadable", so a malformed row can never
 read as a checked, empty Ready set.
@@ -36,6 +43,7 @@ from stock_analyzer.market_time import ET
 
 VERSION = 1
 STATES = ("ok", "unchecked", "failed", "db_unavailable")
+_HELD_KEYS = ("held_ready", "unbuilt")     # D1 C5: the engine's held-name payload keys (both or neither)
 
 
 def run_state(payload, crashed) -> str:
@@ -43,7 +51,9 @@ def run_state(payload, crashed) -> str:
 
     failed (crashed, or no payload) > db_unavailable (the watchlist / holdings read failed) >
     unchecked (a suppressing read failed: `entries_unchecked` non-empty, or `entries` /
-    `still_ready` / `trend_held` could not be built, None, or `scanner_go_ready` is not a list) > ok."""
+    `still_ready` / `trend_held` could not be built, None, or `scanner_go_ready` is not a list, or a
+    payload that CARRIES the D1 C5 keys has a `held_ready` / `unbuilt` that is not a list: the engine's
+    None is "couldn't be known"; an ABSENT key is a hand-built / older payload and changes nothing) > ok."""
     if crashed or not isinstance(payload, dict):
         return "failed"
     if payload.get("reason") == "db_unavailable":
@@ -54,7 +64,8 @@ def run_state(payload, crashed) -> str:
     # would store None for it under an ok state, which `decode_run` rejects (C2 confirming round).
     if (unchecked or payload.get("entries") is None or payload.get("still_ready") is None
             or payload.get("trend_held") is None
-            or not isinstance(payload.get("scanner_go_ready"), list)):
+            or not isinstance(payload.get("scanner_go_ready"), list)
+            or any(k in payload and not isinstance(payload[k], list) for k in _HELD_KEYS)):
         return "unchecked"
     return "ok"
 
@@ -75,6 +86,7 @@ def build_run(payload, crashed, *, day, at_iso) -> dict:
            "state": state, "at": at_iso, "ready": None, "trend_held": None,
            "scanner_go_ready": None, "later_run": None}
     if state != "ok":
+        rec["held_ready"] = None          # D1 C5: "couldn't check", like the three lists above
         return rec
     types = payload.get("asset_types")
     by_ticker: dict = {}
@@ -93,6 +105,25 @@ def build_run(payload, crashed, *, day, at_iso) -> dict:
     # trend_held, but a hand-built payload must not collapse a gap into [].
     rec["scanner_go_ready"] = (sorted({str(t).strip().upper() for t in go if str(t).strip()})
                                if isinstance(go, list) else None)
+    # D1 C5: the held Ready names (the engine's held cards, then the names that couldn't be built), the
+    # cron's list BEFORE its release / Grow filters (Home applies its own). Written only for a payload
+    # that carries the key; an older / hand-built payload writes none (an absent key reads "none listed").
+    if "held_ready" in payload:
+        held: dict = {}
+        for row in payload["held_ready"]:
+            if isinstance(row, dict) and str(row.get("ticker") or "").strip():
+                it = _item(row, types)
+                held.setdefault(it["ticker"], it)
+        ub = payload.get("unbuilt")
+        for tk in (ub if isinstance(ub, list) else []):
+            it = _item({"ticker": tk, "score": None}, types)
+            if it["ticker"]:
+                # D1 C5 fix B2: an unbuilt-sourced item is marked (a ticker that is also a held card keeps
+                # the card's item, unmarked: first kept), so `decide` never sizes a name the scan never
+                # loaded (LateWatchlistAddNoSize, "keep rule")
+                it["unbuilt"] = True
+                held.setdefault(it["ticker"], it)
+        rec["held_ready"] = [held[k] for k in sorted(held)]
     return rec
 
 
@@ -110,6 +141,13 @@ def merge_run(prev, new) -> dict:
     return new
 
 
+def _held_items_ok(items) -> bool:
+    """True when every `held_ready` item that carries the D1 C5 `unbuilt` marker has a bool one (anything
+    else on that key is a malformed record: fail closed, like the rest of the record)."""
+    return all(not (isinstance(it, dict) and "unbuilt" in it and not isinstance(it["unbuilt"], bool))
+               for it in items)
+
+
 def encode_run(rec) -> str:
     """Compact JSON, sorted keys."""
     return json.dumps(rec, sort_keys=True, separators=(",", ":"))
@@ -118,7 +156,8 @@ def encode_run(rec) -> str:
 def decode_run(text):
     """The record, or None for anything that is not a well-formed record of this version
     (malformed JSON, a non-dict, a missing / unknown `v`, a missing day / state, a state outside
-    the four). Never returns [] and never raises."""
+    the four, a `held_ready` that is not a list under ok or not None under another state; an ABSENT
+    `held_ready` is valid). Never returns [] and never raises."""
     try:
         rec = json.loads(text)
     except Exception:
@@ -136,7 +175,11 @@ def decode_run(text):
     if state == "ok":
         if not all(isinstance(v, list) for v in lists):
             return None
-    elif any(v is not None for v in lists):
+        # D1 C5: `held_ready` may be absent (an older record: none listed) but never malformed
+        if "held_ready" in rec and (not isinstance(rec["held_ready"], list)
+                                    or not _held_items_ok(rec["held_ready"])):
+            return None
+    elif any(v is not None for v in lists) or rec.get("held_ready") is not None:
         return None
     return rec
 
@@ -490,6 +533,13 @@ def _is_abstention(card) -> bool:
                                                 and card.get("gate_value") is None))))
 
 
+# D1 C5: public names for the two classifiers the morning email's held list reads
+# (`watchlist_card_call` / `email_held_list`), so the email and Home use ONE reason and ONE
+# "no decision" call. Aliases only: no behaviour change.
+reason_of = _reason_of
+is_abstention = _is_abstention
+
+
 _HB_DONE, _HB_NOT_YET, _HB_UNREAD = "done", "not_yet", "unread"
 
 
@@ -517,58 +567,82 @@ def _record_vs_heartbeat(rec, scan_state, today) -> str:
 
 
 def _resolve_record(record, today, scan_state):
-    """(status, ready_by_ticker, go_ready, unread_banner) for the stored run.
+    """(status, ready_by_ticker, go_ready, unread_banner, held) for the stored run.
 
     status: "ok" (ready_by_ticker is a dict, {} = checked, none; go_ready the record's
-    `scanner_go_ready` tickers, a set), "not_yet" (also an ok record the scan heartbeat hasn't
-    caught up with: `_record_vs_heartbeat`), or "unread" (both None, the banner says why; an ok record
-    whose heartbeat can't be read is unread, like the no-record path)."""
+    `scanner_go_ready` tickers, a set; `held` the record's D1 C5 `held_ready` as {TICKER: item}, {} when
+    the record has none), "not_yet" (also an ok record the scan heartbeat hasn't caught up with:
+    `_record_vs_heartbeat`), or "unread" (the three values None, the banner says why; an ok record
+    whose heartbeat can't be read is unread, like the no-record path). `held` is None unless ok."""
     if not isinstance(record, dict):
-        return "unread", None, None, _B_UNREADABLE
+        return "unread", None, None, _B_UNREADABLE, None
     status, rec = record.get("status"), record.get("record")
     day = today.isoformat()
     if status == "ok":
         if (not isinstance(rec, dict) or rec.get("day") != day
                 or not isinstance(rec.get("ready"), list)
                 or not isinstance(rec.get("scanner_go_ready"), list)):
-            return "unread", None, None, _B_UNREADABLE
+            return "unread", None, None, _B_UNREADABLE, None
         # a --force run outside the session overwrites the 09:45 record: it is not the scan's check
         if not _in_session(_parse_ts(rec.get("at")), today):
-            return "unread", None, None, _B_FORCED
+            return "unread", None, None, _B_FORCED, None
         ready: dict = {}
         for it in rec["ready"]:
             tk = _norm_tk(it.get("ticker")) if isinstance(it, dict) else ""
             if not tk:
-                return "unread", None, None, _B_UNREADABLE
+                return "unread", None, None, _B_UNREADABLE, None
             ready.setdefault(tk, it)
         go: set = set()
         for g in rec["scanner_go_ready"]:
             if not isinstance(g, str):
-                return "unread", None, None, _B_UNREADABLE
+                return "unread", None, None, _B_UNREADABLE, None
             if _norm_tk(g):
                 go.add(_norm_tk(g))
+        # D1 C5: the held Ready names. Absent = an older record (none listed, never unread); present it
+        # must be a list of items with a ticker (the `ready` rule above)
+        held: dict = {}
+        if "held_ready" in rec:
+            if not isinstance(rec["held_ready"], list):
+                return "unread", None, None, _B_UNREADABLE, None
+            for it in rec["held_ready"]:
+                tk = _norm_tk(it.get("ticker")) if isinstance(it, dict) else ""
+                if not tk:
+                    return "unread", None, None, _B_UNREADABLE, None
+                if "unbuilt" in it and not isinstance(it["unbuilt"], bool):
+                    return "unread", None, None, _B_UNREADABLE, None       # D1 C5 fix B2: bool marker only
+                held.setdefault(tk, it)
         # the 09:45 race (C3b adversarial): the record is written MID-scan, the heartbeat at the END
         # of the lane, so a record only counts once today's heartbeat has caught up with it. An
         # unreadable heartbeat reads unread (never ok): sizing doesn't change, since only emailed
         # cards with a live allocation are offered in any non-ok state (`budget_view.lane_offered`).
         beat = _record_vs_heartbeat(rec, scan_state, today)
         if beat == _HB_NOT_YET:
-            return "not_yet", None, None, _B_NOT_YET
+            return "not_yet", None, None, _B_NOT_YET, None
         if beat == _HB_UNREAD:
-            return "unread", None, None, _B_SCAN_UNREAD
-        return "ok", ready, go, None
+            return "unread", None, None, _B_SCAN_UNREAD, None
+        return "ok", ready, go, None, held
     if status in ("unchecked", "failed", "db_unavailable"):
-        return "unread", None, None, _B_UNFINISHED
+        return "unread", None, None, _B_UNFINISHED, None
     if status == "offline":
-        return "unread", None, None, _B_OFFLINE
+        return "unread", None, None, _B_OFFLINE, None
     if status in ("no_record", "other_day"):
         ran = _scan_ran_today(scan_state, today)
         if ran is None:
-            return "unread", None, None, _B_SCAN_UNREAD
+            return "unread", None, None, _B_SCAN_UNREAD, None
         if ran:
-            return "unread", None, None, _B_NOT_CHECKED     # the scan finished without a record: blind
-        return "not_yet", None, None, _B_NOT_YET
-    return "unread", None, None, _B_UNREADABLE
+            return "unread", None, None, _B_NOT_CHECKED, None     # the scan finished without a record: blind
+        return "not_yet", None, None, _B_NOT_YET, None
+    return "unread", None, None, _B_UNREADABLE, None
+
+
+def _unbuilt_only(tk, held_rec, ready, go_ready) -> bool:
+    """True for a name the lane reaches ONLY through the record's `held_ready`, whose item is marked
+    `unbuilt` (its bundle or card couldn't be built at the scan): never in the record's `ready` or
+    `scanner_go_ready`. An emailed unbuilt name is unbuilt-only too (its room stays held)."""
+    item = held_rec.get(tk) if isinstance(held_rec, dict) else None
+    return bool(isinstance(item, dict) and item.get("unbuilt") is True
+                and not (isinstance(ready, dict) and tk in ready)
+                and not (isinstance(go_ready, (set, frozenset, list, tuple)) and tk in go_ready))
 
 
 def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, allocs) -> dict:
@@ -608,7 +682,7 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
     if not isinstance(allocs, dict) or any(not isinstance(a, dict) for a in allocs.values()):
         return _result(STATE_UNREAD, banner=_b_inputs("today's emailed sizes"))
 
-    status, ready, go_ready, banner = _resolve_record(record, today, scan_state)
+    status, ready, go_ready, banner, held_rec = _resolve_record(record, today, scan_state)
     state = {"ok": STATE_OK, "not_yet": STATE_NOT_YET}.get(status, STATE_UNREAD)
 
     released = {_norm_tk(k) for k, a in allocs.items() if a.get("released_at")}
@@ -619,7 +693,9 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
     emailed = {tk: a for tk, a in locked.items()
                if str(a.get("source") or "").strip() == WATCHLIST_SOURCE}
     # the cron's Go names that Home's picks lack reach the lane too (Fix D)
-    names = set(emailed) | set(ready or ()) | set(go_ready or ())
+    # D1 C5: the held Ready names the morning email lists join the lane's names, so Home states each one
+    # (cooled / no decision / a live Enter Now sized as Still Ready: owner Q-A, 2026-12-29)
+    names = set(emailed) | set(ready or ()) | set(go_ready or ()) | set(held_rec or ())
     names -= released | held_set | sold_set | grow_names
     by_tk, dup_cards = _cards_by_ticker(cards)
 
@@ -644,7 +720,12 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
             continue
         card = by_tk.get(tk)
         action = card.get("action") if isinstance(card, dict) else None
-        if tk in dup_cards:
+        if _unbuilt_only(tk, held_rec, ready, go_ready):
+            # D1 C5 fix B2 (owner rule LateWatchlistAddNoSize, "keep rule"): a name the scan never loaded
+            # gets no size, whatever its live card says; Q-A (a) covers only names the scan HELD. No "next
+            # scan decides it" claim: in EST there is no 10:45 re-scan, in EDT the rerun replaces the record.
+            why = "its data couldn't be loaded at the scan"
+        elif tk in dup_cards:
             why = "two different Watchlist cards were built for it today"
         elif not isinstance(card, dict) or not isinstance(action, str) or not action:
             why = "no Watchlist card could be built for it today"
@@ -652,6 +733,8 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
             why = _reason_of(card, action)
         elif action == "ENTER_NOW":
             item = ready.get(tk) if isinstance(ready, dict) else None
+            if item is None and isinstance(held_rec, dict):
+                item = held_rec.get(tk)      # a held name whose hold lifted: its record asset type ranks it
             etf = card_is_etf(card, item.get("asset_type") if isinstance(item, dict) else None)
             out = dict(card)          # group_room / sector / sector_exempt pass through unchanged
             out.update({"ticker": tk, "tier": TIER_LOCKED if alloc else TIER_STILL_READY,
