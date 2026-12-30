@@ -540,7 +540,8 @@ def test_home_renders_the_warning_from_the_brief_key_without_a_constants_compari
     # between the risk-off header and the calm box; the order checked below is unchanged.
     # 7000: SellSignalEitherOr added the Sell-signal caption loop to the same stretch
     # 7500: S1 (WithheldCompositeSellUnchecked) added the withheld-name caption loop in the same stretch
-    block = _APP[i:i + 7500]
+    # 8500: sweep #38 added the Act Today "no trade" label branch and the stop-raise green box
+    block = _APP[i:i + 8500]
     # The header never says "you're set" on an unchecked day ...
     j_label = block.index('''_act_label  = "⚠️ Act Today — " + _sc_short''')
     j_set = block.index('''_act_label  = "✅ Act Today — you're set"''')
