@@ -11,7 +11,7 @@ against stubs.
 * the memo: `_synth_hit` calls `price_check_run.memo_stale` OUTSIDE `_synth_sig`; BOTH stores of the
   memoised Brief (the MISS store and the composite-refresh rebuild) write `price_checked` AND
   `price_disputed_at_build` (a missing key reads stale on every rerun: a rebuild loop);
-* both Brief builds pass a stamped reader; `_SYNTH_SCHEMA_VER` is 86;
+* both Brief builds pass a stamped reader; `_SYNTH_SCHEMA_VER` is 87;
 * `_redeploy_buy_check` passes `price_check=` to `decide` and `price_held=` (from `price_held_for`)
   to `in_lane`; the 📋 Watchlist page reads its own price check for Grow Today lane names too and
   re-derives the lane from it;
@@ -256,10 +256,10 @@ def test_the_held_batch_is_one_stamped_cache_and_home_reads_it_by_the_shared_key
 
 
 def test_synth_schema_keeps_this_commits_reason_as_was_82_and_81_kept_as_was_81():
-    # 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1): this commit's reason is "was 82"
+    # 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1), 86 -> 87 by FallingNameEnterNow D1 C3+C4: this commit's reason is "was 82"
     line = next(ln for ln in _src().splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
     m = re.match(r"\s*_SYNTH_SCHEMA_VER = (\d+)  # bumped: (.*)$", line)
-    assert m and m.group(1) == "86"
+    assert m and m.group(1) == "87"
     assert "; was 82: XcheckGrowTodaySize C3b, " in line
     assert "price_held_picks" in m.group(2).split("; was 82:")[1].split("; was 81:")[0]
     assert "; was 81: RiskAdvisorElevatedVsRoom C3, " in line
@@ -286,8 +286,8 @@ def test_the_renderer_reads_the_bucket_and_draws_the_amber_box_with_the_view_lin
     assert not fn.args.kw_defaults[[a.arg for a in fn.args.kwonlyargs].index("releasable")], \
         "releasable is a required keyword: no caller can forget the popover's tickers"
     view = _calls(fn, "lines", owner="grow_price_held_view")
-    assert len(view) == 1
-    assert ast.unparse(view[0].args[-1]) == "releasable"
+    assert len(view) == 2          # the price-held box and (D1 C4) the loop drawing the two own-chart boxes
+    assert all(ast.unparse(v.args[-1]) == "releasable" for v in view)
     assert "⏸ Price sources disagree (" in APP_TEXT()
     # the box is drawn after the beta / sector-weight / earnings-date block
     text = APP_TEXT()

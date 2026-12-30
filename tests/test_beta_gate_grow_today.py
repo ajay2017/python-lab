@@ -513,7 +513,7 @@ def test_app_beta_fit_helper_reads_the_memoised_risk_through_get_or_offline():
     # (None kept None) and the same fit_state; the helper does no comparison of its own.
     assert "unpriced_share.beta_fit(_pr, st.session_state.get(\"holdings_df\"), port_df)" in body
     assert "buy_check_state.beta_or_none(" not in body
-    assert "_SYNTH_SCHEMA_VER = 86" in src   # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert "_SYNTH_SCHEMA_VER = 87" in src   # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
 def test_app_grow_shown_and_dropoff_buckets_include_the_new_keys():
@@ -594,7 +594,8 @@ def test_empty_state_caption_counts_beta_and_sector_unknown_holds_as_cleared():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
     i = src.index("_held_out_groups = (")
-    block = src[i:i + 900]
+    # 1300: D1 C4 added the price-held and the two own-chart groups to the same tuple
+    block = src[i:i + 1300]
     assert 'grow.get("beta_blocked_picks", [])' in block
     assert 'grow.get("beta_unknown_picks", [])' in block
     assert "sector_unknown)" in block

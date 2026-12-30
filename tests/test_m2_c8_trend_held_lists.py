@@ -197,6 +197,10 @@ def test_leads_exclusion_keys_vs_what_the_trend_path_now_draws():
     # pass is a no-op when entry_hold is set); on a buying day the group held block draws the
     # picks / adds / other records, and the card copies duplicate those names.
     drawn_elsewhere |= set(group_cap_surfaces.GROUP_BUCKETS) | set(group_cap_surfaces.GROUP_CARD_BUCKETS)
+    # FallingNameEnterNow D1 C4 (G-42g): the own-chart buckets are always empty on a trend-hold day
+    # (the chart gate is off when `chart_as_of` is None); on a buying day 🏠 Home's two own-chart
+    # boxes draw them.
+    drawn_elsewhere |= {"deterioration_held_picks", "deterioration_unread_picks"}
     # counted but NOT drawn on the trend-hold path (the banners above the held lists)
     assert counted - drawn_by_held_lists - drawn_elsewhere == {"composite_unavailable"}
     # drawn by the held lists but never counted as shown
