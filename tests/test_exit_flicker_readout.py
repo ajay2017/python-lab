@@ -887,12 +887,12 @@ def test_v_as_of_cut_drops_an_exit_signal_surfaced_the_day_after_the_checkpoint(
     assert kept["recall_n"] == 1
 
 
-_SCOLS = ["signal_type", "signal_date", "surfaced_at", "price_at_signal", "ticker"]
+_SCOLS = ["signal_type", "signal_date", "surfaced_at", "price_at_signal", "ticker", "pnl_pct"]
 
 
-def sig(signal_date, surfaced, price=100.0, typ="EXIT"):
+def sig(signal_date, surfaced, price=100.0, typ="EXIT", pnl=None):
     return {"signal_type": typ, "signal_date": str(signal_date), "surfaced_at": surfaced,
-            "price_at_signal": price, "ticker": "AAA"}
+            "price_at_signal": price, "ticker": "AAA", "pnl_pct": pnl}
 
 
 def sgdf(rows):
@@ -1022,6 +1022,204 @@ def test_validation_lines_print_the_frozen_held_line_even_when_zero():
     assert "recorded EXIT 0, sightings validation rows 0" in "\n".join(x.validation_lines(z))
     old = {k: val for k, val in z.items() if k != "frozen_held_left_out"}
     assert "frozen-and-held" not in "\n".join(x.validation_lines(old))
+
+
+# ── late-logged trades (owner decision 2026-12-30: the CRWD 2026-11-23 shape) ─
+
+_LS = date(2026, 12, 1)                                     # the judged session (a Tuesday)
+_LSIG_AT = "2026-12-02 12:00:00+00"                         # surfaced 07:00 ET on 12-02: judges 12-01
+
+
+def _ll_raw(close):
+    return {"AAA": raw_frame(sessions(date(2026, 12, 10), 80), np.full(80, float(close)))}
+
+
+def _ll_replays(tier=None, avg=213.0, traded=True, avg_before_t=215.0, **extra):
+    e = {**entry(x.NO_TIER if tier is None else tier), "avg": avg, "traded_on_t": traded,
+         "avg_before_t": avg_before_t, **extra}
+    return {"AAA": {_LS: e}}
+
+
+def _ll_validate(pnl, *, price=208.97, avg=213.0, traded=True, tier=None, sightings=None,
+                 avg_before_t=215.0, **extra):
+    # the CRWD shape: recorded -2.8 at 208.97 is the pre-trade position (avg 215), not the journal's (213)
+    sg = sgdf([sig("2026-12-02", _LSIG_AT, price=price, pnl=pnl)])
+    return x.validate_replay(sightings, sg, _ll_replays(tier, avg, traded, avg_before_t, **extra),
+                             _ll_raw(price), as_of=date(2026, 12, 31))
+
+
+def test_v_sets_aside_a_late_logged_trade_when_the_pnl_does_not_match_the_journal_position():
+    v = _ll_validate(-2.8)                              # 208.97 / 213 - 1 = -1.89%, recorded -2.8%
+    assert v["recall_n"] == 0 and v["recall_by_source"]["exit_signals"] == (0, 0)
+    assert v["late_logged_left_out"] == {"recorded_exit": 1, "validation_rows": 0}
+    assert v["disagreements"] == [] and v["recorded"] == []
+    assert v["frozen_held_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+
+
+def test_v_still_counts_the_row_without_a_same_day_trade_a_matching_pnl_or_a_missing_pnl():
+    no_trade = _ll_validate(-2.8, traded=False)         # e.g. a split / price-scaling fault: stays a miss
+    assert no_trade["recall_n"] == 1 and no_trade["recall_hits"] == 0
+    assert no_trade["late_logged_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+    assert [d["kind"] for d in no_trade["disagreements"]] == ["recorded EXIT, replay NONE"]
+    match = _ll_validate(-1.9)                          # journal position's P&L is -1.89%
+    assert match["recall_n"] == 1 and match["late_logged_left_out"]["recorded_exit"] == 0
+    assert _ll_validate(None)["recall_n"] == 1          # no recorded P&L: never set aside
+    assert _ll_validate(float("nan"))["recall_n"] == 1
+    assert _ll_validate(None)["late_logged_left_out"]["recorded_exit"] == 0
+    for avg in (None, 0.0, -5.0):                       # no usable avg: never set aside
+        v = _ll_validate(-2.8, avg=avg)
+        assert v["recall_n"] == 1 and v["late_logged_left_out"]["recorded_exit"] == 0
+    assert _ll_validate(-2.8, traded=None)["recall_n"] == 1     # only an explicit True sets aside
+
+
+def test_v_late_logged_pnl_tolerance_is_strict_at_the_boundary():
+    # avg 100, price 99: the journal position's P&L is -1.0 (the as-of close is 99, within the price band)
+    at = _ll_validate(-1.1, price=99.0, avg=100.0)                  # off by exactly 0.1 pp: counted
+    assert at["recall_n"] == 1 and at["late_logged_left_out"]["recorded_exit"] == 0
+    past = _ll_validate(-1.2, price=99.0, avg=100.0, avg_before_t=100.2)  # off 0.2 pp, (c) holds: set aside
+    assert past["recall_n"] == 0 and past["late_logged_left_out"]["recorded_exit"] == 1
+    above = _ll_validate(-0.9, price=99.0, avg=100.0)               # the other side of the boundary
+    assert above["recall_n"] == 1
+    assert x.PNL_MATCH_TOLERANCE_PP == 0.1
+
+
+def test_v_late_logged_pre_trade_match_tolerance_is_inclusive_at_the_boundary():
+    # (b) holds (journal avg 100 gives -1.0, recorded -2.0); (c) is the pre-trade position's P&L vs recorded
+    def pre(p_pre):
+        return _ll_validate(-2.0, price=99.0, avg=100.0, avg_before_t=99.0 / (1 + p_pre / 100.0))
+    at = pre(-1.9)                                                  # off by exactly 0.1 pp: matches (<=)
+    assert at["recall_n"] == 0 and at["late_logged_left_out"]["recorded_exit"] == 1
+    past = pre(-1.8)                                                # off by 0.2 pp: no match, counted
+    assert past["recall_n"] == 1 and past["late_logged_left_out"]["recorded_exit"] == 0
+
+
+def test_v_late_logged_key_leaves_the_sightings_validation_row_and_precision_too():
+    row = sight(_LS, "EXIT", price=208.97, session_date="2026-12-02")
+    v = _ll_validate(-2.8, sightings=sdf([row]), tier=_E)           # replay EXIT on a recorded-EXIT row
+    assert v["late_logged_left_out"] == {"recorded_exit": 1, "validation_rows": 1}
+    assert v["validation_rows"] == 0 and v["precision_n"] == 0 and v["recall_n"] == 0
+    assert v["recall_by_source"] == {"sightings": (0, 0), "exit_signals": (0, 0)}
+    # without the P&L mismatch the same sightings row stays a validation row and is judged
+    kept = _ll_validate(-1.9, sightings=sdf([row]), tier=_E)
+    assert kept["validation_rows"] == 1 and kept["precision_n"] == 1 and kept["recall_n"] == 1
+    # a sightings-only key has no recorded P&L, so it is never set aside by this rule
+    only_sight = x.validate_replay(sdf([row]), None, _ll_replays(), _ll_raw(208.97), as_of=date(2026, 12, 31))
+    assert only_sight["recall_n"] == 1 and only_sight["late_logged_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+
+
+def test_v_frozen_held_key_is_counted_once_in_frozen_held_not_in_late_logged():
+    v = _ll_validate(-2.8, frozen=True, held=True)
+    assert v["frozen_held_left_out"] == {"recorded_exit": 1, "validation_rows": 0}
+    assert v["late_logged_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+    assert v["recall_n"] == 0
+
+
+def test_replay_close_tiers_carry_the_avg_read_and_whether_the_journal_traded_that_session():
+    rows = (_BUY,
+            (2, "AAA", "BUY", 5, 130.0, "2026-12-02T15:00:00Z"),           # avg after: 110
+            (3, "AAA", "SELL", 15, 120.0, "2026-12-04T15:00:00Z"))         # a full sale
+    r = _crash_replay(*rows)
+    assert r[date(2026, 12, 1)]["avg"] == pytest.approx(100.0) and r[date(2026, 12, 1)]["traded_on_t"] is False
+    assert r[date(2026, 12, 2)]["avg"] == pytest.approx(110.0) and r[date(2026, 12, 2)]["traded_on_t"] is True
+    assert r[date(2026, 12, 3)]["avg"] == pytest.approx(110.0) and r[date(2026, 12, 3)]["traded_on_t"] is False
+    assert r[date(2026, 11, 20)]["traded_on_t"] is True                    # the first buy's own session
+    # the full-sale session: frozen from here with the last avg, and the journal traded on it
+    assert r[date(2026, 12, 4)]["frozen"] is True and r[date(2026, 12, 4)]["traded_on_t"] is True
+    assert r[date(2026, 12, 4)]["avg"] == pytest.approx(110.0)
+    assert r[date(2026, 12, 7)]["frozen"] is True and r[date(2026, 12, 7)]["traded_on_t"] is False
+    assert r[date(2026, 12, 7)]["avg"] == pytest.approx(110.0)             # the frozen avg
+    # avg_before_t: the journal position from trades dated strictly before t; only computed on a trade day
+    assert r[date(2026, 12, 2)]["avg_before_t"] == pytest.approx(100.0)    # the pre-trade avg
+    assert r[date(2026, 12, 4)]["avg_before_t"] == pytest.approx(110.0)    # the full-sale day
+    assert r[date(2026, 11, 20)]["avg_before_t"] is None                   # not held before the first buy
+    for d in (date(2026, 12, 1), date(2026, 12, 3), date(2026, 12, 7)):    # no trade that day
+        assert r[d]["avg_before_t"] is None
+
+
+def test_validation_lines_print_the_late_logged_line_even_when_zero():
+    v = _ll_validate(-2.8)
+    text = "\n".join(x.validation_lines(v))
+    assert ("  late-logged trades left out (a journal trade dated the judged session and a recorded "
+            "P&L that matches the position before that trade and not the journal position's "
+            "(tolerance 0.1 pp); the live row judged the position before the trade was logged): "
+            "recorded EXIT 1, sightings validation rows 0") in text
+    z = _ll_validate(-1.9)
+    assert "recorded EXIT 0, sightings validation rows 0" in "\n".join(x.validation_lines(z))
+    old = {k: val for k, val in z.items() if k != "late_logged_left_out"}
+    assert "late-logged" not in "\n".join(x.validation_lines(old))
+
+
+def test_v_late_logged_needs_the_recorded_pnl_to_match_the_position_before_the_trade():
+    ok = _ll_validate(-2.8)                              # avg_before_t 215: 208.97 / 215 - 1 = -2.80%
+    assert ok["late_logged_keys"] == [("AAA", _LS)] and ok["recall_n"] == 0
+    drift = _ll_validate(-2.8, avg_before_t=230.0)       # pre-trade P&L -9.1%: neither position: a drift fault
+    assert drift["recall_n"] == 1 and drift["late_logged_left_out"]["recorded_exit"] == 0
+    assert drift["late_logged_keys"] == []
+    assert [d["kind"] for d in drift["disagreements"]] == ["recorded EXIT, replay NONE"]
+    missing = _ll_validate(-2.8, avg_before_t=None)      # no pre-trade position: never set aside
+    assert missing["recall_n"] == 1 and missing["late_logged_keys"] == []
+    for bad in (0.0, -3.0):
+        v = _ll_validate(-2.8, avg_before_t=bad)
+        assert v["recall_n"] == 1 and v["late_logged_keys"] == []
+    absent = _ll_replays()
+    del absent["AAA"][_LS]["avg_before_t"]               # an entry from before this field existed
+    sg = sgdf([sig("2026-12-02", _LSIG_AT, price=208.97, pnl=-2.8)])
+    v = x.validate_replay(None, sg, absent, _ll_raw(208.97), as_of=date(2026, 12, 31))
+    assert v["recall_n"] == 1 and v["late_logged_keys"] == []
+
+
+def test_v_late_logged_any_recorded_row_that_qualifies_sets_the_key_aside():
+    sg = sgdf([sig("2026-12-02", _LSIG_AT, price=208.97, pnl=-9.0),     # (b) holds, (c) fails
+               sig("2026-12-02", "2026-12-02 12:30:00+00", price=208.97, pnl=-2.8)])   # both hold
+    v = x.validate_replay(None, sg, _ll_replays(), _ll_raw(208.97), as_of=date(2026, 12, 31))
+    assert v["late_logged_keys"] == [("AAA", _LS)] and v["recall_n"] == 0
+    only_bad = sgdf([sig("2026-12-02", _LSIG_AT, price=208.97, pnl=-9.0)])
+    v2 = x.validate_replay(None, only_bad, _ll_replays(), _ll_raw(208.97), as_of=date(2026, 12, 31))
+    assert v2["late_logged_keys"] == [] and v2["recall_n"] == 1
+
+
+def test_v_a_late_logged_partial_sell_is_counted_because_the_avg_does_not_move():
+    rows = (_BUY, (2, "AAA", "SELL", 4, 95.0, "2026-12-01T15:00:00Z"))      # t = 12-01, avg unchanged
+    r = _crash_replay(*rows)
+    e = r[_LS]
+    assert e["traded_on_t"] is True and e["avg"] == pytest.approx(100.0)
+    assert e["avg_before_t"] == pytest.approx(100.0)
+    raw = raw_frame(_SS, np.full(200, 90.0))
+    for pnl in (-10.0, -2.8):               # matches the journal position / matches neither: both counted
+        sg = sgdf([sig("2026-12-02", _LSIG_AT, price=90.0, pnl=pnl)])
+        v = x.validate_replay(None, sg, {"AAA": {_LS: {**e, "tier": x.NO_TIER}}}, {"AAA": raw},
+                              as_of=date(2026, 12, 31))
+        assert v["recall_n"] == 1 and v["late_logged_keys"] == [], pnl
+
+
+def test_v_a_split_row_dated_the_session_with_a_drifted_pnl_is_counted():
+    rows = (_BUY, (2, "AAA", "SPLIT", 20, 50.0, "2026-12-01T15:00:00Z"))    # 2-for-1 on t = 12-01
+    raw = raw_frame(_SS, np.full(200, 52.0))
+    j, _ = x.prepare_trades(trades(*rows))
+    r = x.replay_close_tiers(j, "AAA", raw, _FLAT, checkpoint=_END)
+    e = r[_LS]
+    assert e["traded_on_t"] is True and e["avg"] == pytest.approx(50.0)
+    assert e["avg_before_t"] == pytest.approx(100.0)
+    # live stored a drifted avg (40): recorded +30% matches neither the split position (+4%) nor the
+    # pre-split one (-48%), so the fault stays counted against the replay
+    sg = sgdf([sig("2026-12-02", _LSIG_AT, price=52.0, pnl=30.0)])
+    v = x.validate_replay(None, sg, {"AAA": {_LS: {**e, "tier": x.NO_TIER}}}, {"AAA": raw},
+                          as_of=date(2026, 12, 31))
+    assert v["recall_n"] == 1 and v["late_logged_keys"] == []
+    assert v["late_logged_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+
+
+def test_validation_lines_print_each_late_logged_key():
+    v = _ll_validate(-2.8)
+    lines = x.validation_lines(v)
+    i = next(n for n, ln in enumerate(lines) if ln.startswith("  late-logged trades left out"))
+    assert lines[i + 1] == f"    {'AAA':<7} {_LS}  late-logged (set aside)"
+    assert "late-logged (set aside)" not in "\n".join(x.validation_lines(_ll_validate(-1.9)))
+    two = {**v, "late_logged_keys": [("AAA", _LS), ("ZZZ", date(2026, 12, 2))]}
+    tl = x.validation_lines(two)
+    j = next(n for n, ln in enumerate(tl) if ln.startswith("  late-logged trades left out"))
+    assert tl[j + 1] == "    AAA     2026-12-01  late-logged (set aside)"
+    assert tl[j + 2] == "    ZZZ     2026-12-02  late-logged (set aside)"
 
 
 # ── intraday flips, Q2 ───────────────────────────────────────────────────────

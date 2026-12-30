@@ -68,6 +68,9 @@ NO_TIER = "NONE"        # assessed, and no deterioration tier (not EXIT)
 # window 120 / 60"). The decision values (margin, horizons, floors, agreement) are in constants.py.
 QUIET_LOOKBACK_SESSIONS = 5
 PRICE_TOLERANCE = 0.005
+# a recorded exit_signals pnl_pct (stored to 0.1) is "the same position" when within this many pp of the
+# P&L at the recorded price; further away means live judged a different position
+PNL_MATCH_TOLERANCE_PP = 0.1
 BETA_WINDOW_RETURNS = 120
 BETA_MIN_VALID_RETURNS = 60
 INFO_HORIZON = 5                       # informational horizon (plan: "5 is informational")
@@ -368,16 +371,23 @@ def replay_close_tiers(journal: pd.DataFrame, ticker: str, raw, spy_raw, *, chec
                        spy_cache: dict | None = None) -> dict:
     """R(t) for every NYSE session t from the ticker's first journal day through `checkpoint`.
 
-    Returns {session: {"tier", "held", "frozen", "shares", "price"}}; `held` is True when the journal
-    still holds the name after the trades dated <= t; `frozen` is True when R was read from the
-    frozen post-sale position rather than the journal. After a FULL sale the read continues for
-    FREEZE_SESSIONS sessions with the last avg cost, shares and open lots frozen (days_held
-    recomputed against the read day, which is the next NYSE session after t); a partial sale is
-    not frozen; a re-buy INSIDE the window does not end the freeze (the counterfactual belongs to
-    the rule: R keeps reading the frozen position, `held` follows the journal) and the journal
-    resumes after the window. Position and lots use only trades dated <= t, and the
-    bars come from `asof_frame`, so nothing after t is read. A session with no position is
-    absent. `raw` / `spy_raw` are `auto_adjust=False, actions=True` frames (see `asof_frame`)."""
+    Returns {session: {"tier", "held", "frozen", "shares", "price", "avg", "traded_on_t",
+    "avg_before_t"}}; `held` is True when the journal still holds the name after the trades dated
+    <= t; `frozen` is True when R was read from the frozen post-sale position rather than the
+    journal; `avg` is the avg cost the read used (the frozen avg on a frozen session);
+    `traded_on_t` is True when the ticker's journal has any row (any action) dated t; and
+    `avg_before_t` is the avg cost of the journal position built from the ticker's trades dated
+    strictly BEFORE t (None when not held before t, and None on a session with no trade dated t:
+    it is computed only on a trade day, to save a recalc per session). V uses `traded_on_t`, `avg`
+    and `avg_before_t` to set a late-logged session aside; on a frozen session `avg_before_t` is
+    still the journal's pre-t position (a frozen-held key is cut from V first anyway).
+    After a FULL sale the read continues for FREEZE_SESSIONS sessions with the last avg cost,
+    shares and open lots frozen (days_held recomputed against the read day, which is the next
+    NYSE session after t); a partial sale is not frozen; a re-buy INSIDE the window does not end
+    the freeze (the counterfactual belongs to the rule: R keeps reading the frozen position,
+    `held` follows the journal) and the journal resumes after the window. Position and lots use
+    only trades dated <= t, and the bars come from `asof_frame`, so nothing after t is read. A
+    session with no position is absent. `raw` / `spy_raw` are `auto_adjust=False, actions=True` frames (see `asof_frame`)."""
     tk = _norm_ticker(ticker)
     jt = journal[journal["_tk"] == tk]
     spy_cache = {} if spy_cache is None else spy_cache
@@ -418,6 +428,10 @@ def replay_close_tiers(journal: pd.DataFrame, ticker: str, raw, spy_raw, *, chec
                            spy_cache=spy_cache)
             r["held"] = held
             r["frozen"] = freeze is not None
+            r["avg"] = state[0]
+            r["traded_on_t"] = bool((jt["_day"] == t).any())
+            pre = _position(jt[jt["_day"] < t], tk) if r["traded_on_t"] else None
+            r["avg_before_t"] = None if pre is None else pre[0]
             out[t] = r
         prev_held = held
         t = read_day
@@ -664,7 +678,19 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
     no replay EXIT on any validation row leaves precision unmeasured and V NOT MET. Ticker-sessions
     that are frozen-and-held in the replay (R read the frozen post-sale position while the journal
     holds a re-buy, so the live row judged a different position) are left out of recall, precision and
-    the disagreements; `frozen_held_left_out` counts them (distinct recorded EXIT keys, validation rows)."""
+    the disagreements; `frozen_held_left_out` counts them (distinct recorded EXIT keys, validation rows).
+    Late-logged sessions are left out the same way (owner decision 2026-12-30, tightened by F1): a
+    recorded exit_signals EXIT is set aside only when ALL hold: (a) the journal has a trade dated the
+    judged session (`traded_on_t`); (b) its recorded `pnl_pct` is more than PNL_MATCH_TOLERANCE_PP from
+    the journal position's (`avg`) P&L at the recorded price; (c) it MATCHES, within the same
+    tolerance, the P&L at the recorded price of the journal position built from the trades dated
+    before that session (`avg_before_t`): the live row judged the position from before that trade.
+    A key is set aside when ANY recorded row of it qualifies on (b) and (c); a missing `avg_before_t`
+    never sets aside. The key leaves recall, precision and the sightings validation row too;
+    `late_logged_left_out` counts them and `late_logged_keys` lists the (ticker, session) pairs so
+    each can be checked by hand. A mismatch with no same-day trade (a split / price-scaling fault), or
+    one that matches neither position (a stored-avg drift or split fault on a trade day), still counts
+    against the replay."""
     excluded = {"sightings_rows": 0, "sightings_unclean": 0, "signals_rows": 0,
                 "signals_not_exit_or_early": 0, "signals_naive_or_unparseable": 0,
                 "signals_not_pre_open": 0, "signals_price_off": 0, "after_as_of": 0}
@@ -693,6 +719,7 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
             val[(tk, sess)] = val.get((tk, sess), False) or str(r.get("tier", "")).strip() == EXIT
     rec_sight = {k for k, v in val.items() if v}
     rec_sig: set = set()
+    sig_pnl: dict[tuple, list] = {}    # (ticker, session) -> [(recorded pnl_pct, price_at_signal)]
     if signals is not None and len(signals):
         for _, r in signals.iterrows():
             excluded["signals_rows"] += 1
@@ -722,6 +749,7 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
                 excluded["signals_price_off"] += 1
                 continue
             rec_sig.add((tk, sess))
+            sig_pnl.setdefault((tk, sess), []).append((_f(r.get("pnl_pct")), price))
     # a frozen-and-held session (a re-buy inside a post-sale freeze): R read the FROZEN position but the
     # live 08:00 row judged the RE-BOUGHT one, so the two are not comparable and the session counts for
     # or against the replay in neither recall nor precision
@@ -736,6 +764,30 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
         del val[k]
     rec_sight = {k for k in rec_sight if not frozen_held(k)}
     rec_sig = {k for k in rec_sig if not frozen_held(k)}
+
+    # a late-logged trade: the owner logged a trade dated the judged session AFTER the live 08:00 row ran,
+    # so the journal the replay reads is not the position the row judged. All three are needed: a journal
+    # trade dated that session, a recorded P&L that does not match the journal position's, AND one that
+    # matches the position built from the trades before that session (else it may be a drift / split fault)
+    def late_logged(key):
+        e = replays.get(key[0], {}).get(key[1])
+        if not e or e.get("traded_on_t") is not True:
+            return False
+        avg = _f(e.get("avg"))
+        before = _f(e.get("avg_before_t"))
+        if avg is None or avg <= 0 or before is None or before <= 0:
+            return False
+        return any(pnl is not None
+                   and round(abs((price / avg - 1.0) * 100.0 - pnl), 9) > PNL_MATCH_TOLERANCE_PP
+                   and round(abs((price / before - 1.0) * 100.0 - pnl), 9) <= PNL_MATCH_TOLERANCE_PP
+                   for pnl, price in sig_pnl.get(key, ()))
+
+    ll_recorded = {k for k in rec_sight | rec_sig if late_logged(k)}
+    ll_val = [k for k in val if late_logged(k)]
+    for k in ll_val:
+        del val[k]
+    rec_sight -= ll_recorded
+    rec_sig -= ll_recorded
     recorded = rec_sight | rec_sig
 
     def replay_tier(key):
@@ -768,6 +820,8 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
         "precision_measured": prec_n > 0, "validation_rows": len(val),
         "recorded": sorted(recorded), "disagreements": disagreements, "excluded": excluded,
         "frozen_held_left_out": {"recorded_exit": n_rec, "validation_rows": len(drop_val)},
+        "late_logged_left_out": {"recorded_exit": len(ll_recorded), "validation_rows": len(ll_val)},
+        "late_logged_keys": sorted(ll_recorded),
     }
 
 
@@ -1160,6 +1214,15 @@ def validation_lines(v: dict, *, hours: dict | None = None) -> list[str]:
         lines.append("  frozen-and-held sessions left out (a re-buy inside a post-sale freeze; the live row "
                      f"judged the re-bought position): recorded EXIT {fh['recorded_exit']}, "
                      f"sightings validation rows {fh['validation_rows']}")
+    ll = v.get("late_logged_left_out")
+    if ll is not None:
+        lines.append("  late-logged trades left out (a journal trade dated the judged session and a recorded "
+                     "P&L that matches the position before that trade and not the journal position's "
+                     f"(tolerance {PNL_MATCH_TOLERANCE_PP:g} pp); the live row judged the position before "
+                     "the trade was logged): "
+                     f"recorded EXIT {ll['recorded_exit']}, sightings validation rows {ll['validation_rows']}")
+        for tk_, sess_ in v.get("late_logged_keys", ()):
+            lines.append(f"    {tk_:<7} {sess_}  late-logged (set aside)")
     if hours is not None:
         lines.append("  exit_signals EXIT rows by surfaced_at ET hour: "
                      + (", ".join(f"{h:02d}h {n}" for h, n in hours.items()) or "none"))
