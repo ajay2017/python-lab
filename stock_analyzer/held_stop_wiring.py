@@ -254,6 +254,9 @@ def _wrap(ticker: str, res: dict, note: str, avg_cost: float, *, fell_back: bool
         # stored), and the sessions that lasts
         "history_gaps": res.get("history_gaps"),
         "gap_held": bool(res.get("gap_held")),
+        # additive (HistoryHoleOtherReaders leg 7): the gap check itself couldn't run
+        # (the result is never stored; the writers skip it)
+        "gap_check_failed": bool(res.get("gap_check_failed")),
         "gap_sessions_left": res.get("gap_sessions_left"),
         "gap_days": _gap_days(res),
         # additive (HistoryHoleOtherReaders leg 1): whether the frame reached back

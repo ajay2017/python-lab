@@ -45,12 +45,14 @@ def calendar_span() -> tuple[date, date]:
     return date(min(years), 1, 1), date(int(_C.MARKET_CALENDAR_LAST_YEAR), 12, 31)
 
 
-def missing_sessions(index) -> tuple[date, ...]:
+def missing_sessions(index) -> tuple[date, ...] | None:
     """The trading days strictly between the first and the last bar dates, inside
     `calendar_span()`, that have no bar. Bars dated on a non-trading day are ignored.
-    Empty or single-bar input gives (). Never raises: on any error it returns (),
-    which is the fail-safe direction for FALSE SELLS only (nothing is excluded, so the
-    stop reads as it did before this check)."""
+    Empty or single-bar input gives (). () = checked and clean; None = the check
+    couldn't run (never raises: on any error it returns None, and every reader treats
+    None as "unchecked", never as "no gap"). The walk starts at the later of the first
+    bar date and the span start: a day before the span is never called missing, so the
+    result is the same for every frame, only faster on a long one."""
     try:
         dates = _et_dates(index)
         if len(dates) < 2:
@@ -59,8 +61,10 @@ def missing_sessions(index) -> tuple[date, ...]:
         have = {ts.date() for ts in dates}
         first, last = dates.min().date(), dates.max().date()
         out: list[date] = []
-        d = first
         one = pd.Timedelta(days=1)
+        # The loop increments before it checks, so start one day BEFORE `lo` when the
+        # frame begins earlier: `lo` itself is still examined.
+        d = first if first >= lo else (pd.Timestamp(lo) - one).date()
         while True:
             d = (pd.Timestamp(d) + one).date()
             if d >= last:
@@ -69,7 +73,7 @@ def missing_sessions(index) -> tuple[date, ...]:
                 out.append(d)
         return tuple(out)
     except Exception:
-        return ()
+        return None
 
 
 def shadow_mask(index, gaps, n: int) -> np.ndarray:
@@ -88,8 +92,12 @@ def shadow_mask(index, gaps, n: int) -> np.ndarray:
 
 def live_gap(index, n: int) -> bool:
     """True when the LAST bar of `index` is inside a shadow (a missing session lies
-    before it by fewer than `n` bars)."""
+    before it by fewer than `n` bars), or when the gap check couldn't run (None)."""
     gaps = missing_sessions(index)
+    if gaps is None:
+        # the check couldn't run: True = "not fresh, re-read" for the one caller
+        # (`stale_history_refetch`); a re-read costs only a fetch
+        return True
     if not gaps:
         return False
     mask = shadow_mask(index, gaps, n)

@@ -95,6 +95,7 @@ R_TRADES = "trades"
 R_JOURNAL = "journal"
 R_RULES = "rules"
 R_HISTORY = hsf.R_HISTORY
+R_HOLE = hsf.R_HOLE
 R_FUTURE = hsf.R_FUTURE
 R_ROW = hsf.R_ROW
 R_STALE = "unverified"        # journal unreadable and the row is not from the previous session
@@ -255,8 +256,9 @@ def _why(code: str) -> str:
     return {
         R_TRADES: "your average cost for this position changed since then",
         R_JOURNAL: "your trades in this position changed since then",
-        R_HISTORY: ("the price history no longer matches the prices it was saved from "
-                    "(for example a stock split)"),
+        # no parenthetical: behind_stop_line quotes this text inside its own parentheses
+        R_HISTORY: "the price history no longer matches the prices it was saved from",
+        R_HOLE: "the day it was saved from is missing from the price history",
         R_RULES: "the stop rules changed since then",
         R_STALE: "the trade journal couldn't be read to confirm it",
     }.get(code, "the saved record couldn't be used")
@@ -273,7 +275,13 @@ def _window_term(bars: pd.DataFrame, after: date, mult: float):
     """(value, session, close) of the highest Close_s - mult x ATR_s over the
     frame's completed sessions s > `after`; None when none is finite. Sessions
     with fewer than `HELD_STOP_MIN_BARS` bars before them are skipped: an un-warmed
-    EWM ATR is too small and would inflate Close - mult x ATR on the first bars."""
+    EWM ATR is too small and would inflate Close - mult x ATR on the first bars.
+
+    None too when the check for trading days missing from the history couldn't run
+    (`missing_sessions` is None): without it a shadow session's ATR can sit above the true
+    one, so the window term could set a false-sell stop. No window term errs low by at most
+    the window term; the carry then picks between the saved row and today's figure, as it
+    does when no window session is finite."""
     if len(bars) == 0:
         return None
     min_pos = int(_C.HELD_STOP_MIN_BARS)
@@ -281,8 +289,10 @@ def _window_term(bars: pd.DataFrame, after: date, mult: float):
     close = bars["Close"].astype(float)
     # HistoryHoleInvisible: a session inside the shadow of a missing trading day has an
     # untrustworthy ATR (it can sit ABOVE the true one), so it is never the best session
-    shadow = history_holes.shadow_mask(bars.index, history_holes.missing_sessions(bars.index),
-                                       int(_C.HELD_STOP_GAP_SHADOW_BARS))
+    gaps = history_holes.missing_sessions(bars.index)
+    if gaps is None:
+        return None                   # the gap check couldn't run: no window term (see above)
+    shadow = history_holes.shadow_mask(bars.index, gaps, int(_C.HELD_STOP_GAP_SHADOW_BARS))
     best = None
     ts_after = pd.Timestamp(after)
     for pos, ts in enumerate(bars.index):
@@ -491,6 +501,8 @@ def rows_to_write(held_stops, as_of: date, *, journal_sigs, avg_costs, prior_row
             continue
         if r.get("gap_held"):
             continue                  # HistoryHoleInvisible: a stop held at a gap is never stored
+        if r.get("gap_check_failed"):
+            continue                  # the gap check couldn't run: never stored either
         basis, binding = r["basis"], r.get("binding")
         stop = _f(r.get("stop"))
         avg = _f(avg_costs.get(t))

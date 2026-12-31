@@ -206,8 +206,8 @@ def episode_from_journal(ticker: str, trades_df: pd.DataFrame | None,
             px = float(r.get("price") or 0)
         except (TypeError, ValueError):
             continue
-        if sh <= 0:
-            continue
+        if sh <= 0 or not math.isfinite(sh):
+            continue                  # HeldStopNanShares: a NaN / inf count would poison the total
         d = r["_ts"].tz_convert(_ET).date()
         if "SPLIT" in action:
             if total > shares_tol:
@@ -309,7 +309,7 @@ def _result(stop, basis, binding, reason, since=None, last_session=None,
             hw_close=None, hw_session=None, components=None, ratchet_label=None,
             atr_last=None, last_close=None, bind_session=None, bind_close=None,
             history_gaps=None, gap_held=False, gap_sessions_left=None, gap_days=(),
-            history_covered=None):
+            history_covered=None, gap_check_failed=False):
     return {
         "stop": stop, "basis": basis, "binding": binding, "reason": reason,
         "since": since, "last_session": last_session,
@@ -340,6 +340,11 @@ def _result(stop, basis, binding, reason, since=None, last_session=None,
         # `warmup_bars` bars before the entry (the ATR is seeded; a younger listing is not);
         # None on the unavailable / prior-session-for-a-bad-episode results.
         "history_covered": history_covered,
+        # Additive (HistoryHoleOtherReaders leg 7): True only when the check for trading days
+        # missing from the price history couldn't run (`missing_sessions` returned None). No
+        # day is then excluded (the pre-HistoryHoleInvisible stop) and the result is never
+        # stored; `history_gaps` stays None ("not computed").
+        "gap_check_failed": gap_check_failed,
     }
 
 
@@ -359,6 +364,10 @@ def _live_gaps(index, gaps, n: int) -> tuple[tuple[date, ...], int | None]:
     if not live:
         return (), None
     return tuple(live), int(n) - after_latest + 1
+
+
+_GAP_CHECK_FAILED_NOTE = ("the check for trading days missing from the price history couldn't "
+                          "run, so this stop isn't saved")
 
 
 def _gap_note(live: tuple[date, ...], left: int, *, no_trail: bool = False,
@@ -410,14 +419,16 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     prior_session / unavailable), binding, reason, since, last_session,
     hw_close, hw_session, components {entry, trailing, ratchet}, ratchet_label,
     atr_last, last_close, bind_session, bind_close, history_gaps, gap_held,
-    gap_sessions_left, gap_days. The "unavailable" result for too few bars also carries `bars`
+    gap_sessions_left, gap_days, gap_check_failed. The "unavailable" result for too few bars also carries `bars`
     (completed bars seen) and `need` (min_bars).
 
     HistoryHoleInvisible (owner 2026-12-23): a trading day missing from the middle of
     the history makes its ATR untrustworthy for `gap_shadow_bars` bars, so the trailing
     candidates of those bars are not eligible; while the last bar is inside that shadow
     the result is "partial" with `gap_held` True (never stored). `history_gaps` names
-    the missing days (() clean, None not computed)."""
+    the missing days (() clean, None not computed). When the gap check itself couldn't run
+    (`missing_sessions` is None) no day is excluded, `gap_check_failed` is True, a "full"
+    basis reads "partial" and the result is never stored."""
     if int(warmup_bars) < 1:
         raise ValueError(f"warmup_bars must be >= 1 (got {warmup_bars})")
     bars = completed_bars(df, as_of)
@@ -434,9 +445,11 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     status = (episode or {}).get("status", "unreadable")
     n_shadow = int(gap_shadow_bars)
     gaps = _hh.missing_sessions(bars.index)      # on the FULL completed frame
+    gap_check_failed = gaps is None              # None = the check couldn't run (not "no gap")
+    gaps_used = () if gap_check_failed else gaps  # nothing excluded: the pre-check behaviour
 
     if status != "ok":
-        live_p, left_p = _live_gaps(bars.index, gaps, n_shadow)
+        live_p, left_p = _live_gaps(bars.index, gaps_used, n_shadow)
         # Never tighter than the trailing rule: use the wider of the two mults.
         atr_all = _atr_series(bars["High"], bars["Low"], bars["Close"], _ATR_LENGTH)
         stop = float(close_all.iloc[-1]) - max(initial_mult, trail_mult) * float(atr_all.iloc[-1])
@@ -444,7 +457,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        f"episode {status}: {(episode or {}).get('reason', '')}".rstrip(": "),
                        last_session=last_date, atr_last=float(atr_all.iloc[-1]),
                        last_close=float(close_all.iloc[-1]), history_gaps=gaps,
-                       gap_held=bool(live_p), gap_sessions_left=left_p, gap_days=live_p)
+                       gap_held=bool(live_p), gap_sessions_left=left_p, gap_days=live_p,
+                       gap_check_failed=gap_check_failed)
 
     E = pd.Timestamp(episode["start"])
     since = E.date()
@@ -465,7 +479,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     atr = _atr_series(bars["High"], bars["Low"], bars["Close"], _ATR_LENGTH)
     # HistoryHoleInvisible: only a missing day INSIDE the ATR's own frame distorts it (the
     # ATR is seeded at the origin), so a gap before the origin shadows nothing.
-    gaps_in = tuple(g for g in gaps if len(bars) and g > bars.index[0].date())
+    gaps_in = tuple(g for g in gaps_used if len(bars) and g > bars.index[0].date())
     shadow = _hh.shadow_mask(bars.index, gaps_in, n_shadow)
     live, left = _live_gaps(bars.index, gaps_in, n_shadow)
 
@@ -482,7 +496,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
         partial_notes.append("entry anchor dropped: not enough history before entry")
     elif pe >= len(bars):
         partial_notes.append("entry anchor dropped: entry session not in history")
-    elif bars.index[pe] != E and E.date() in gaps:
+    elif bars.index[pe] != E and E.date() in gaps_used:
         # HoleEntrySessionDropped (owner 2026-12-23): E is a session the history is MISSING,
         # with bars on both sides. The seed bar pe-1 sits BEFORE the gap (exact), and the
         # missing session's own range is unknown, so the fill is checked against the prior
@@ -554,7 +568,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        atr_last=float(atr_all.iloc[-1]),
                        last_close=float(close_all.iloc[-1]), history_gaps=gaps,
                        gap_held=bool(live), gap_sessions_left=left, gap_days=live,
-                       history_covered=bool(covered))
+                       history_covered=bool(covered), gap_check_failed=gap_check_failed)
     best = max(avail.values())
     binding = next(k for k in ("ratchet", "trailing", "entry")
                    if avail.get(k) == best)
@@ -578,6 +592,12 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
         reason = "; ".join(x for x in (reason, _gap_note(live, left,
                                                          no_trail=trailing is None,
                                                          covered=covered)) if x)
+    if gap_check_failed:
+        # same rule as `gap_held`: a degraded basis keeps a saved full-history floor in force
+        # (held_stop_floor reads basis != "full" as degraded) and the result is never stored
+        if basis == "full":
+            basis = "partial"
+        reason = "; ".join(x for x in (reason, _GAP_CHECK_FAILED_NOTE) if x)
 
     bind = {"ratchet": (hw_session, hw_close), "trailing": trail_bar,
             "entry": entry_bar}[binding] or (None, None)
@@ -587,7 +607,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                    atr_last=float(atr.iloc[-1]), last_close=float(close_all.iloc[-1]),
                    bind_session=bind[0], bind_close=bind[1], history_gaps=gaps,
                    gap_held=gap_held, gap_sessions_left=left if gap_held else None,
-                   gap_days=live if gap_held else (), history_covered=bool(covered))
+                   gap_days=live if gap_held else (), history_covered=bool(covered),
+                   gap_check_failed=gap_check_failed)
 
 
 # ── manual override ──────────────────────────────────────────────────────────

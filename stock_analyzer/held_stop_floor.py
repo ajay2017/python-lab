@@ -49,6 +49,7 @@ import pandas as pd
 
 from stock_analyzer import constants as _C
 from stock_analyzer import held_stop as hs
+from stock_analyzer import history_holes
 from stock_analyzer.write_guards import split_non_trading_rows
 
 POLICY_SIG_VERSION = "v1"
@@ -67,6 +68,7 @@ NA = "n/a"                     # floor does not apply (basis / no episode)
 R_TRADES = "trades"
 R_RULES = "rules"
 R_HISTORY = "history"
+R_HOLE = "history_hole"       # the saved session is a trading day missing from today's history
 R_FUTURE = "future_row"
 R_ROW = "row"
 
@@ -202,7 +204,22 @@ def verify_closes(row: dict, frame, as_of: date, *, tol_pct: float) -> tuple[boo
     gone, so it can't be re-certified. Every checked session must be within
     `tol_pct` % of its saved close. A split (3:2 = 33%, 2:1 = 50%) or a corrected
     tick fails; the adjusted bundle's dividend drift passes.
-    (True, "") or (False, "history: <detail>")."""
+
+    HistoryHoleOtherReaders leg 5 (narrowed by the lead, 2026-12-30): only a missing REF
+    session (the session the row was saved on) that is a hole in today's history
+    (`history_holes.missing_sessions`: an interior trading day with no bar, whether a
+    market-wide drop, a single-name halt or a closure missing from `NYSE_HOLIDAYS`) is skipped
+    like an out-of-span one and not counted as checked: a missing day is not a changed price.
+    `completed_bars` drops a NaN-Close bar, so a NaN ref session is skipped too. A missing BIND
+    session keeps today's failure, hole or not: the bind bar is the price the stop was derived
+    from, and a bind bar Yahoo deleted or NaN'd can be a corrected bad tick, so re-applying a
+    floor built on it is a false-sell path. The ref skip is decided only AFTER the bind session
+    has been judged, so the loop order doesn't matter: the bind must be checked and pass. If
+    nothing passing was checked and a ref hole was skipped (the bind is outside the span or
+    unusable) it fails with `history_hole`; ref == bind with that session a hole fails on the
+    bind rule (`history`). If the gap check itself couldn't run (None) no session counts as a
+    hole: behaviour is as it was before.
+    (True, "") or (False, "<history | history_hole>: <detail>")."""
     try:
         bars = hs.completed_bars(frame, as_of)
     except Exception:
@@ -210,7 +227,10 @@ def verify_closes(row: dict, frame, as_of: date, *, tol_pct: float) -> tuple[boo
     if len(bars) == 0:
         return False, f"{R_HISTORY}: no completed bars"
     first, last = bars.index[0], bars.index[-1]
+    holes = history_holes.missing_sessions(bars.index)
+    hole_set = frozenset(holes) if holes is not None else frozenset()   # None: unchecked
     checked = 0
+    first_hole = None                      # (name, session) of the ref hole skipped
     for s_key, c_key in (("ref_session", "ref_close"), ("bind_session", "bind_close")):
         sess, saved = _d(row.get(s_key)), _f(row.get(c_key))
         if sess is None or saved is None or saved <= 0:
@@ -220,6 +240,11 @@ def verify_closes(row: dict, frame, as_of: date, *, tol_pct: float) -> tuple[boo
             continue                      # outside the frame's span: nothing to compare
         name = s_key[:-8]                 # "ref" / "bind"
         got = _f(bars["Close"].loc[ts]) if ts in bars.index else None
+        if got is None and name == "ref" and sess in hole_set:
+            # tentative: a ref hole is not a failure by itself, but it verifies nothing; the
+            # bind session below decides (a missing / changed bind still fails the row)
+            first_hole = (name, sess)
+            continue
         if got is None:
             return False, (f"{R_HISTORY}: {name} session {sess} is missing from the "
                            "price history")
@@ -229,6 +254,9 @@ def verify_closes(row: dict, frame, as_of: date, *, tol_pct: float) -> tuple[boo
             return False, (f"{R_HISTORY}: {name} close {got:.2f} vs saved "
                            f"{saved:.2f} on {sess}")
     if checked == 0:
+        if first_hole is not None:
+            return False, (f"{R_HOLE}: {first_hole[0]} session {first_hole[1]} is missing "
+                           "from the price history")
         return False, f"{R_HISTORY}: none of the saved sessions is in the price history"
     return True, ""
 
@@ -241,8 +269,9 @@ def _money(x: float) -> str:
 def _why(code: str) -> str:
     return {
         R_TRADES: "your trades in this position changed since then",
-        R_HISTORY: ("the price history no longer matches the prices it was saved from "
-                    "(for example a stock split)"),
+        # no parenthetical: behind_stop_line quotes this text inside its own parentheses
+        R_HISTORY: "the price history no longer matches the prices it was saved from",
+        R_HOLE: "the day it was saved from is missing from the price history",
         R_RULES: "the stop rules changed since then",
     }.get(code, "the saved record couldn't be used")
 
@@ -398,6 +427,8 @@ def rows_to_write(held_stops, as_of: date) -> list[dict]:
             continue
         if r.get("gap_held"):
             continue                  # HistoryHoleInvisible: a stop held at a gap is never stored
+        if r.get("gap_check_failed"):
+            continue                  # the gap check couldn't run: never stored either
         stop, avg_cost = _f(r.get("stop")), _f(r.get("avg_cost"))
         ep = r.get("episode") if isinstance(r.get("episode"), dict) else None
         start = _d((ep or {}).get("start"))

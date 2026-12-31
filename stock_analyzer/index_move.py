@@ -12,8 +12,8 @@ bars are adjacent sessions" an explicit, positive, fail-closed test.
   valid bars P and L satisfy ``P == previous_trading_day(L)`` (and L is itself a session).
   Anything else, including any exception, is ``ok`` False. The decision never reads
   ``missing``; it only NAMES the gap for wording. It deliberately does not use
-  ``history_holes.missing_sessions`` to decide: that returns () on an error, which would read
-  as "no gap" (fails open).
+  ``history_holes.missing_sessions`` to decide: that returns None on an error (unchecked), which a
+  caller could mistake for "no gap" (fails open).
 * ``ticker_day_move`` / ``session_span`` / ``nyse_calendar_applies`` (IndexDayChangeSiblings,
   owner 2026-12-23, Q1-Q7 as recommended): the same one-session test for a single name, for the
   three sibling readers (the movers scan, 🏠 Research a ticker's Price line, the EOD SPY

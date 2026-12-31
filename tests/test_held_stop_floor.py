@@ -268,6 +268,10 @@ def test_close_check_bind_before_frame_start_is_skipped():
 
 
 def test_close_check_in_span_missing_session_is_invalid():
+    """B-H leg 5 (narrowed): a missing BIND session still fails (hole or not: a deleted or
+    NaN'd bind bar may be a corrected bad tick); a missing REF session that is a hole is
+    skipped when the bind session is checked and passes. The matrix is in
+    tests/test_bh_hole_stop_legs.py."""
     days, df = _simple()
     asof = days[-1] + timedelta(days=1)
     gone = df.drop(pd.Timestamp(days[10]))                    # bind bar deleted, inside the span
@@ -277,9 +281,8 @@ def test_close_check_in_span_missing_session_is_invalid():
     nan.loc[pd.Timestamp(days[10]), "Close"] = np.nan         # NaN Close: completed_bars drops it
     ok, why = hf.verify_closes(_vrow(days), nan, asof, tol_pct=2.0)
     assert ok is False and "bind session" in why
-    ref_gone = df.drop(pd.Timestamp(days[20]))
-    ok, why = hf.verify_closes(_vrow(days), ref_gone, asof, tol_pct=2.0)
-    assert ok is False and "ref session" in why
+    ref_gone = df.drop(pd.Timestamp(days[20]))                # ref hole, bind good: verifies
+    assert hf.verify_closes(_vrow(days), ref_gone, asof, tol_pct=2.0) == (True, "")
 
 
 def test_close_check_ignores_bars_on_or_after_as_of():
@@ -382,7 +385,7 @@ def test_invalid_note_texts_per_cause(sc, row):
         out = _apply(sc, {sc.start: {**_bumped(row), **over}}, 101, basis="partial")
         texts[code] = out["floor"]["note"]
     assert "your trades in this position changed since then" in texts["trades"]
-    assert "price history no longer matches" in texts["history"] and "stock split" in texts["history"]
+    assert "price history no longer matches" in texts["history"] and "stock split" not in texts["history"]
     assert "the stop rules changed since then" in texts["rules"]
     assert all("\\$" in t for t in texts.values())
 
