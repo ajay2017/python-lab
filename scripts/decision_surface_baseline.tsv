@@ -1,0 +1,346 @@
+leg	key	count	rows
+L1	ac.floor|app.py|page:💰 Account/with:_acct_tab_main|stock_analyzer.margin.call_distance	1	MaintenanceFloorSecondRead
+L1	cw.playbook|app.py|page:🔔 Catalyst Watch/with:_cw_tab_hold|stock_analyzer.earnings_advisor.build_earnings_playbook	1	PlaybookCeilingTrimOutsideAct,PlaybookHoldOrAddDefers
+L1	ec.post|app.py|page:📅 Economic Calendar/with:_post_tab|stock_analyzer.macro_playbook.build_post_event_analysis	1	PostEventHoldVoice
+L1	em.daily|cron_runner.py|_run_scan|stock_analyzer.headless_alert_engine.compute_protective_alerts	1	EmailStopDisputeParity,EmailNoSellTrim
+L1	em.protective|cron_runner.py|_run_premarket|stock_analyzer.headless_alert_engine.compute_protective_alerts	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L1	em.protective|cron_runner.py|_run_premarket|stock_analyzer.notify.render_alert_email	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L1	em.protective|cron_runner.py|_run_test_email|stock_analyzer.headless_alert_engine.compute_protective_alerts	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L1	em.pullback|cron_runner.py|_run_eod|stock_analyzer.notify.render_pullback_email	1	PullbackEmailAwareness
+L1	hl.dynamics|app.py|page:🏆 Health|stock_analyzer.portfolio_health.compute_portfolio_dynamics	1	HealthDynamicsVerdictLabels
+L1	hm.debate|app.py|page:🏠 Home/def:_render_grow_today|stock_analyzer.debate_agent.run_debate	1	DebateSecondOpinion
+L1	hm.debate|app.py|page:🏠 Home/with:_db_col_left/def:_render_act_card|stock_analyzer.debate_agent.run_debate	1	DebateSecondOpinion
+L1	hm.stance|app.py|page:🏠 Home|stock_analyzer.premarket_stance.generate_stance	1	PremarketStanceVerdict
+L1	po.news|app.py|page:🥧 Portfolio Overview/with:_pa_tab_rb|stock_analyzer.news_intelligence.build_news_intelligence	1	NewsAlertActTodayTag
+L1	po.perf|app.py|page:🥧 Portfolio Overview/with:_pa_tab_perf/with:_pf_t2|stock_analyzer.perf_advisor.build_perf_recommendations	1	BestPracticeAdviceCopy
+L1	ra.floor|app.py|page:🔗 Risk Analysis/with:_ra_tab_rules|stock_analyzer.margin.call_distance	1	MaintenanceFloorSecondRead
+L1	sg.alerts|app.py|page:🏠 Home|stock_analyzer.portfolio.alerts	1	SignalChangeBuyLabel,BearishSignalAlertAdvice,EarningsAlertHandsOff
+L1	sm.thesis|app.py|page:🧾 Summary|stock_analyzer.portfolio_thesis.compose_thesis	1	ThesisDeployingNoneSized,PortfolioThesisSectorClaimBasis
+L1	th.tension|app.py|page:🧵 Thesis|stock_analyzer.thesis_card.detect_tension	1	ThesisTensionNote
+L2	app.py|def:_fmt_action|s1|Trim {} ({} {} ≈ ${}{}).	1	relay
+L2	app.py|def:_fmt_action|s1|Trim {} ({}) by {} {}{} (≈${}).	1	relay
+L2	app.py|def:_fmt_action|s1|Trim {} {} (≈${}, {}% of position){}	1	relay
+L2	app.py|def:_render_debate_result|d4|The recommendation stands; this is a structured second opinion before you act.	1	DebateSecondOpinion
+L2	app.py|def:_render_debate_result|d5|The recommendation stands; this is a structured second opinion before you act.	1	DebateSecondOpinion
+L2	app.py|page:🌐 Macro/with:_mac_tab_sig|a1|Best practice would recommend trimming these and rotating to {}.	1	BestPracticeAdviceCopy
+L2	app.py|page:🌐 Macro/with:_mac_tab_sig|a2|Best practice would recommend trimming these and rotating to {}.	1	BestPracticeAdviceCopy
+L2	app.py|page:🏠 Home/def:_render_grow_held_lists|w2|⛔ Not a buy today — its own chart reads EXIT	1	relay
+L2	app.py|page:🏠 Home/def:_render_grow_today|w2|<div style='display:flex;align-items:center;gap:8px;margin:12px 0 4px'><span style='font-size:0.78em;font-weight:700;color:#fbbf24;letter-spacing:0.05em'>⏸ NOT A BUY TODAY</span><div style='flex:1;height:1px;background:#fbbf2455'></div><span style='font-size:0.74em;color:#92400e'>no order today</span></div>	1	relay:hm.grow
+L2	app.py|page:🏠 Home/with:_db_col_left/def:_render_act_card|h8|Trimming is still sound — wait for a better entry{}.	2	RedeployGrowHoldClassSplit
+L2	app.py|page:🏠 Home/with:_db_col_left/def:_render_act_card|s1|**Trim first — the plan (target: trim ~{}	1	relay:hm.act
+L2	app.py|page:🏠 Home/with:_db_col_left/def:_render_act_card|s1|sell ALL	1	relay:hm.act
+L2	app.py|page:🏠 Home/with:_db_col_left/def:_render_act_card|w1|Sell signal before earnings	1	relay:hm.act
+L2	app.py|page:🏠 Home/with:_qr_bcr/with:_rp_c2|s1|➕ Add {} to your 📋 Watchlist	1	noise
+L2	app.py|page:🏠 Home|d8|## ALERTS (context only — not trade calls; Today's Brief decides)	1	relay:hm.snapshot
+L2	app.py|page:📅 Economic Calendar/with:_post_tab|h3|No action required.	1	PostEventHoldVoice
+L2	app.py|page:📈 Analysis/with:tab/def:_sa_held_protection|w2|No add today: add-on sizing is suppressed.	1	StopDisputeOtherVoices,BreachMarginSiblings,SellRelaySiblingsConditional
+L2	app.py|page:📈 Analysis/with:tab/def:_sa_held_protection|w2|Your mechanical rule says: <b>{}</b> — the same exit Today's Brief is showing.	2	StopDisputeOtherVoices,BreachMarginSiblings,SellRelaySiblingsConditional
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab/with:_ap_c1|s1|📒 Add {}	1	HeldAddBudgetSourceSplit
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab/with:_ap_c1|s1|📒 Buy {}	1	PageHoldsGrowPickFresherRead
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab/with:_ap_c2|w2|📒 Buy button hidden — {} is not a buy today (Hold verdict).	1	PageHoldsGrowPickFresherRead
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab|a1|Consider taking **50–60% of the suggested {} {}** to keep portfolio beta in check.	1	YoungListingPolicy
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab|h2|**Adding to a position you hold — two stops are at work:** {} - **Protective stop \${}** — the real stop on your combined position.	1	HeldAddBudgetSourceSplit
+L2	app.py|page:📈 Analysis/with:tab/with:plan_tab|p2|Use a firm stop at **${}** and consider a starter position (50–75% of suggested size) before committing fully.	1	YoungListingPolicy
+L2	app.py|page:📈 Analysis|s1|**Trade**: Buy {} @ \${}–\${} · Stop \${} · Target \${} · R:R {}:1	1	AnalysisSummaryNotFromReport
+L2	app.py|page:📋 Watchlist|h7|Hold Off — Earnings Soon	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📋 Watchlist|h7|🗓️ **Re-evaluate after {}** — hold off until earnings clear, then reassess the post-earnings setup before entering.	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📋 Watchlist|h8|Wait for Catalyst	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📋 Watchlist|h8|Wait for Entry	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📋 Watchlist|w2|✅ Buy now	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📋 Watchlist|w3|This watchlist recommendation says ENTER NOW, but you already	1	WatchlistHeldNoAddRelay
+L2	app.py|page:📋 Watchlist|w3|This watchlist recommendation says ENTER NOW, but you sold this	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	app.py|page:📡 Signals & Advice/with:_sa_tab2/with:ac1|s1|🟢 **Add {}** — currently {}% → target {}%	1	RedeploySignalsStaleBeta
+L2	app.py|page:📡 Signals & Advice/with:_sa_tab2|h8|Diversifying here is reasonable — but wait for a better entry{}.	1	RedeploySignalsStaleBeta
+L2	app.py|page:🔗 Risk Analysis/with:_ra_tab_action|d3|Diagnostic only — this never gates, resizes, or suppresses anything.	1	MarginCalledOnlyCaption
+L2	app.py|page:🔗 Risk Analysis/with:_ra_tab_rules|d3|**Diagnostic only: it issues no recommendation and changes nothing.**	1	MaintenanceFloorSecondRead
+L2	app.py|page:🔗 Risk Analysis/with:_ra_tab_rules|s1|It also says nothing about when to re-enter — the de-risk rule the app implements is the exit half of a two-sided trend rule, and the re-entry half does not exist yet.	1	MaintenanceFloorSecondRead
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab2/with:_an_t1|a2|Best practice would flag this for rotation review.	1	BestPracticeAdviceCopy
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab2/with:_an_t4|a2|Best practice would review for rotation into higher-ranked names in the same sector.	1	BestPracticeAdviceCopy
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab_tax|h2|Hold — Signal Pending	1	PortfolioTaxHarvestAfterTrade,TaxWaitBesideSell
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab_tax|h6|Unless the investment thesis has broken, this is almost always worth the wait.</span></div>	1	PortfolioTaxHarvestAfterTrade,TaxWaitBesideSell
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab_tax|h8|#### 🟢 Wait for LTCG — Threshold Close	1	PortfolioTaxHarvestAfterTrade,TaxWaitBesideSell
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab_tax|h8|Extra tax saved if STCG positions wait for long-term treatment	1	PortfolioTaxHarvestAfterTrade,TaxWaitBesideSell
+L2	app.py|page:🥧 Portfolio Overview/with:_pa_tab_tax|h8|Wait for LTCG	1	PortfolioTaxHarvestAfterTrade,TaxWaitBesideSell
+L2	app.py|page:🧑‍⚖️ The Judge/def:_jo_render_group|d8|{} (context only, not counted)	1	JudgeOverallLineMissesPortfolioVeto
+L2	app.py|page:🧑‍⚖️ The Judge|d7|**Does not change any recommendation** — visit 🏠 Home first so today's witnesses have run.	1	JudgeOverallLineMissesPortfolioVeto
+L2	app.py|page:🧩 Intelligence/with:_pi_tab_coherence|d3|Diagnostic only; nothing here gates or recommends.	1	SignalCoherenceVoices
+L2	app.py|page:🧩 Intelligence/with:_pi_tab_coherence|h2|Where the app's own signals disagree with each other on a name you hold — composite score, thesis review, and debate verdict, side by side.	1	SignalCoherenceVoices
+L2	app.py||h7|Professional portfolio managers use this to assess 'pain tolerance': could you hold through this without panic-selling?	1	noise
+L2	app.py||w3|The price range this app considers a valid entry for a BUY / ENTER NOW call, built around the price when the call was made using that stock's own volatility (ATR) — wider room below (a modest dip is still a good entry) and tighter room above (chasing the price up erodes the R:R that made the call worth making).	1	noise
+L2	cron_runner.py|_run_debrief|w3|debrief: gate_suppressions lookup failed — Enter Now calls the app held later the same day are judged as before (no 'withdrawn' claim this week).	1	noise
+L2	cron_runner.py|_run_eod|h8|eod: too early (ET hour {} < {}) — wait for post-close slot.	1	noise
+L2	cron_runner.py|_run_monthly_report|w3|monthly: gate_suppressions lookup failed — Enter Now calls the app held later the same day are judged as before (no 'withdrawn' claim).	1	noise
+L2	cron_runner.py|_run_scan|h8|scan: too early (ET {} — pre-open) — wait for post-open slot.	1	noise
+L2	cron_runner.py|_run_scan|w3|watchlist_entries_crashed -- {}: {} -- no Watchlist names in the morning email this run (it says so when it goes out), and the Enter Now capture may not have run	1	noise
+L2	cron_runner.py|_tone_unread_failure|w3|tone_unread: the S&P 500 read failed — no buy-list or Watchlist Enter Now this run	1	noise
+L2	stock_analyzer/act_trim_fold.py|_cover_text|s2|the earnings-week trim to {}% ({}){}	1	relay
+L2	stock_analyzer/act_trim_fold.py|_cover_text|s2|the low-score trim to {}% ({})	1	relay
+L2	stock_analyzer/act_trim_fold.py|_cover_text|s2|the single-name trim to {}% ({})	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, sell {} (the rest of {} {}% profit-lock trim) to lock part of the gain.	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, sell {}% of the position ({}) to lock part of the gain.	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, trim about {}% of the position ({}) into the weakness.	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, trim {}	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, trim {} (the rest of {} {}% deterioration trim) into the weakness.	1	relay
+L2	stock_analyzer/act_trim_fold.py|_directive_tail|s1|At minimum, trim {} ({}).	2	relay
+L2	stock_analyzer/ai_models_settings.py|_sample_report_text|h7|Management has pointed to steady unit economics and a disciplined cost base, and the analyst expects revenue growth to hold through the next two reporting periods while operating margin improves by roughly one point a year.	1	noise
+L2	stock_analyzer/ai_models_settings.py|can_save_decision|h8|a score switch to {} is already pending from {} (00:00 UTC); wait until it applies, then re-run the eval	1	noise
+L2	stock_analyzer/analysis_verdict_line.py|<module>|s1|No sell today — Act Today doesn't sell {}.	1	relay
+L2	stock_analyzer/analysis_verdict_line.py|<module>|w2|No sell today — Act Today doesn't sell {}.	1	relay
+L2	stock_analyzer/analysis_verdict_line.py|<module>|w2|Not an add today	1	relay
+L2	stock_analyzer/analysis_verdict_line.py|budgeted_add_button|w2|No add today: {}.	1	relay
+L2	stock_analyzer/analyst_intel.py|_system_prompt|d8|Analyst ratings captured here are awareness context only and never a directive.	1	noise
+L2	stock_analyzer/brief_trim_merge.py|_merge_subject|s2|the earnings-week trim to {}% ({})	1	relay
+L2	stock_analyzer/brief_trim_merge.py|_merge_subject|s2|the low-score trim to {}% ({})	1	relay
+L2	stock_analyzer/brief_trim_merge.py|_merge_subject|s2|the single-name trim to {}% ({})	1	relay
+L2	stock_analyzer/brief_trim_merge.py|_merge_subject|s2|{}, no fewer than the {} a trim to {}% would sell, so earnings week adds no separate trade.	1	relay
+L2	stock_analyzer/brief_trim_merge.py|_merge_subject|s2|{}, no fewer than the {} a trim to {}% would sell, so no separate trim.	2	relay
+L2	stock_analyzer/broker_held.py|<module>|w2|🔍 No new buy or add today: a holdings row has no readable ticker, so the app can't tell which names you already hold.	1	relay
+L2	stock_analyzer/broker_held.py|<module>|w2|🔍 No new buy or add today: a trade in your journal has no readable date, share count or price, so the app can't tell which names you bought today.	1	relay
+L2	stock_analyzer/broker_held.py|<module>|w2|🔍 No new buy or add today: your holdings couldn't be read.	1	relay
+L2	stock_analyzer/broker_held.py|<module>|w2|🔍 No new buy or add today: your trade journal couldn't be read, so the app can't tell which names you bought today.	1	relay
+L2	stock_analyzer/budget_view.py|_gt_result|s1|Buy {}: 🏠 Grow Today sized {} at its price; at today's price the size limits allow {}.	1	relay
+L2	stock_analyzer/budget_view.py|_gt_result|s1|Buy {}: 🏠 Home's 📋 From your Watchlist block sized {} at its price; at today's price the size limits allow {}.	1	relay
+L2	stock_analyzer/buy_call_relay.py|<module>|w2|Buy today	1	relay
+L2	stock_analyzer/buy_decision.py|<module>|w2|Add today	1	relay
+L2	stock_analyzer/buy_decision.py|<module>|w2|No add today	1	relay
+L2	stock_analyzer/buy_decision.py|<module>|w2|No add today — the stop is breached	1	relay
+L2	stock_analyzer/buy_decision.py|_budget_gate|w2|No add today	1	relay
+L2	stock_analyzer/buy_decision.py|_budget_gate|w2|Not a buy today	1	relay
+L2	stock_analyzer/buy_decision.py|_research_view|w2|Buy today	1	relay
+L2	stock_analyzer/buy_decision.py|_research_view|w2|No add today	2	relay
+L2	stock_analyzer/buy_decision.py|_research_view|w2|No add today — {} has an open Reduce/Exit call.	1	relay
+L2	stock_analyzer/buy_decision.py|_research_view|w2|Not an add today	1	relay
+L2	stock_analyzer/buy_decision.py|_research_view|w2|✅ Buy today — the entry checks pass	1	relay
+L2	stock_analyzer/buy_decision.py|held_sell_line|s1|No sell today — Act Today doesn't sell {}{}	1	relay
+L2	stock_analyzer/buy_decision.py|held_sell_line|w2|No sell today — Act Today doesn't sell {}{}	1	relay
+L2	stock_analyzer/buy_size.py|<module>|w2|Not a buy today	1	relay
+L2	stock_analyzer/concentration_recs.py|build|s1|Trim {} exposure {} Grow Today's room for {} then reopens up to {}%.	1	relay
+L2	stock_analyzer/concentration_trim.py|_subshare_card|w2|No trim today: weight {}% is over the {}% single-name trim trigger, but its excess over the {}% ceiling is under one share at today's price.	1	relay
+L2	stock_analyzer/concentration_trim.py|_trim_card|s1|Sell {}.	1	relay
+L2	stock_analyzer/daily_briefing.py|_act_today|h7|Hold through the print — no new entries in affected names until it clears.	1	relay
+L2	stock_analyzer/daily_briefing.py|_act_today|s1|Sell all of {}.	1	relay
+L2	stock_analyzer/daily_briefing.py|_act_today|s1|Sell all {} {} of {}.	1	relay
+L2	stock_analyzer/daily_briefing.py|_act_today|s1|Sell {}.	1	relay
+L2	stock_analyzer/daily_briefing.py|_review_list|h8|{} Not enough alone for an Act Today card — wait for confirmation.	1	relay
+L2	stock_analyzer/daily_briefing.py|_review_list|s1|trim {} {} before the report	1	relay
+L2	stock_analyzer/daily_briefing.py|_review_list|s2|Weight {}% is at or under your {}% position-count-adjusted earnings-week line (N={} positions) but over the {}% single-name trigger, so the standing trim to {}% applies {}: earnings week never sizes looser than the week before.	1	relay
+L2	stock_analyzer/daily_briefing.py|_review_list|w1|trim {} {} before the report	1	relay
+L2	stock_analyzer/daily_briefing.py|_under_reduce_tighten|s1|Today's Brief already says to reduce {}, so this only tightens the stop on the shares you keep.	1	relay
+L2	stock_analyzer/db.py|recalculate_from_trades|s1|SELL {} {}sh @ ${} has no prior BUY in the trade history — cost basis can't be computed.	1	noise
+L2	stock_analyzer/db.py|recalculate_from_trades|s1|SELL {} {}sh exceeds current {}sh on hand — trade history is internally inconsistent.	1	noise
+L2	stock_analyzer/debate_agent.py|_format_corpus|h2|Hold-vs-exit decision	1	DebateSecondOpinion
+L2	stock_analyzer/debrief_advisor.py|<module>|w3|Enter Now	1	noise
+L2	stock_analyzer/debrief_advisor.py|<module>|w3|Entry signals (new positions / adds to winners / Enter Now) couldn't be loaded for this week (the app's entry-signal check failed, not the database), so this section is missing (not a quiet week).	1	noise
+L2	stock_analyzer/debrief_advisor.py|<module>|w3|Entry signals (new positions / adds to winners / Enter Now) couldn't be loaded for this week, so this section is missing (not a quiet week).	1	noise
+L2	stock_analyzer/debrief_advisor.py|<module>|w3|Entry signals (new positions / adds to winners / Enter Now) couldn't be loaded for this week; do not say there were none.	1	noise
+L2	stock_analyzer/debrief_advisor.py|_entry_prompt_lines|w3|Entry signals this week (new positions, adds to winners, Enter Now; {} name(s)).	1	noise
+L2	stock_analyzer/debrief_entry_calls.py|<module>|w3|Enter Now	1	noise
+L2	stock_analyzer/debrief_entry_calls.py|acted_rule_caption|w3|Entry signals in this debrief used the older acted rule: any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed.	1	noise
+L2	stock_analyzer/debrief_entry_calls.py|entry_signal_lines|w3|• No entry signals (new positions, adds to winners, Enter Now) were surfaced this week.	1	noise
+L2	stock_analyzer/debrief_standing.py|_decide|s1|{}: sell all on {} if 🏠 Act Today still shows its EXIT tier that morning; it was open at the week's last check.	1	relay
+L2	stock_analyzer/debrief_standing.py|_decide|s1|{}: sell all on {} — it closed at or below its held stop ({}) on {}.	1	relay
+L2	stock_analyzer/decision_bucket.py|_card_label|w1|Sell before earnings	1	relay
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h1|**Hold current position with stops in place.** The report is the next major thesis checkpoint — watch forward guidance closely.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h1|**Hold full position** — with the report this close, this isn't the window to add.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h1|**Hold full position.** For an add, check 📈 Analysis — it shows whether Grow Today is calling one today, and its size.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h7|institutional guidance is to hold and potentially lean in.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h7|institutional guidance is to hold through it rather than add into it.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|h8|**Be prepared to exit at market open if the report is negative** — don't wait for the stop to fill at a price well below it.	1	PlaybookHoldOrAddDefers
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|s1|**Trim to ≈{}% weight: sell {} (≈${})** before earnings.	1	PlaybookCeilingTrimOutsideAct
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|s1|Trim to ≈{}% weight: sell {} (≈${})	2	PlaybookCeilingTrimOutsideAct
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|s2|**Trim to ≈{}% weight: sell {} (≈${})** before earnings.	1	PlaybookCeilingTrimOutsideAct
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|s2|Trim to ≈{}% weight: sell {} (≈${})	2	PlaybookCeilingTrimOutsideAct
+L2	stock_analyzer/earnings_advisor.py|_recommend_core|w1|**Trim to ≈{}% weight: sell {} (≈${})** before earnings.	1	PlaybookCeilingTrimOutsideAct
+L2	stock_analyzer/earnings_stop_cover.py|brief_earnings_trigger|h3|Surprise miss + price gap-down → the stop ({}% below) sits beyond the ±{}% expected move; no pre-event action needed.	1	relay
+L2	stock_analyzer/earnings_xcheck.py|health_line|h8|so names whose earnings date on file passed in the last {} days read Unconfirmed, and new buys in them wait until a next date is confirmed or the date on file is more than {} days old.	1	noise
+L2	stock_analyzer/email_day_call.py|_phrase|w2|not a buy today	1	relay
+L2	stock_analyzer/email_day_call.py|header_label|w2|NOT A BUY TODAY	1	relay
+L2	stock_analyzer/entry_eligibility.py|analysis_hold_banner|w2|Not an add today — the add check couldn't run	1	relay
+L2	stock_analyzer/exit_advisor.py|assess_risk_off_derisk|h1|If the market keeps deepening below trend → reduce further; if it stabilises back above trend → hold the rest.	1	relay
+L2	stock_analyzer/exit_advisor.py|risk_off_trim_clause|s1|Trim {} share{} of {} (≈{}% of the position; a {}% trim rounds down to whole shares)	1	relay
+L2	stock_analyzer/exit_advisor.py|risk_off_trim_clause|s1|Trim ≈{}% ({} share{}) of {}	1	relay
+L2	stock_analyzer/exit_advisor.py|risk_off_trim_clause|s1|Trim ≈{}% of {}	1	relay
+L2	stock_analyzer/exit_advisor.py|risk_off_trim_clause|s1|Trim ≈{}% of {} (under one whole share)	1	relay
+L2	stock_analyzer/exit_flicker_readout.py|validation_lines|s1|frozen-and-held sessions left out (a re-buy inside a post-sale freeze; the live row judged the re-bought position): recorded EXIT {}, sightings validation rows {}	1	noise
+L2	stock_analyzer/exit_flicker_readout.py|validation_lines|s1|late-logged trades left out (a journal trade dated the judged session and a recorded P&L that matches the position before that trade and not the journal position's (tolerance {} pp); the live row judged the position before the trade was logged): recorded EXIT {}, sightings validation rows {}	1	noise
+L2	stock_analyzer/fixed_trim_session.py|det_rest_directive|s1|Trim {} more {} of {} into the weakness: the rest of {} {}% deterioration trim (you already sold {} of {} {}).	1	relay
+L2	stock_analyzer/fixed_trim_session.py|lock_rest_text|s1|Sell {} more {}: the rest of {} {}% profit-lock trim (you already sold {} of {} {}).	1	relay
+L2	stock_analyzer/group_cap.py|_held_decision|w2|Not an add today: {} is in a correlated group ({}) at {}% of your book, at or above your {}% group cap.	1	relay
+L2	stock_analyzer/group_cap_surfaces.py|failure_line|w3|group_unread: the correlated-group check couldn't run ({}) — no buy-list, intraday pick or Watchlist Enter Now this run	1	relay
+L2	stock_analyzer/grow_dropoff.py|derive_dropoffs|w2|the trim on {} is done and the rest is held, so there is no add today	1	relay
+L2	stock_analyzer/grow_pick_card.py|tier_summary|w2|{} not a buy today	1	relay
+L2	stock_analyzer/grow_price_held_view.py|<module>|w2|no longer a buy today	2	relay
+L2	stock_analyzer/grow_price_held_view.py|<module>|w2|not a buy today	1	relay
+L2	stock_analyzer/headless_alert_engine.py|compute_protective_alerts|s1|Deterioration exit: sell {}.	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/headless_alert_engine.py|compute_protective_alerts|s1|Sell all of {}	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/headless_alert_engine.py|compute_protective_alerts|s1|Sell all {} {} of {}	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/hold_reasons.py|_room_note|s1|Buy {}, not {}: cut so {} stays at or under your {}% {} cap.	1	relay
+L2	stock_analyzer/intelligence_report.py|_format_prompt|w3|Engine-Confirmed = calls saved with a confirmed cross-check (New Position calls it confirmed, and Add to Winner calls, which are saved as confirmed); Conflicted / Caution / Mixed / Unverified = New Position calls whose cross-check read that way; Other / blank = calls with no cross-check verdict: every Enter Now call, plus any New Position call that had none.	1	noise
+L2	stock_analyzer/intelligence_report.py|_format_prompt|w3|SCOPE: these are the App's ACTIONABLE entry calls only — names surfaced as "New Positions to Initiate" (they cleared all gates, composite ≥ the entry threshold), Add to Winner calls and Enter Now calls (an Enter Now on a name the investor already held is left out).	2	noise
+L2	stock_analyzer/intelligence_report.py|_format_prompt|w3|Withdrawn the same day (the app held it later): {} Enter Now name(s), in neither the acted-on nor the not-acted-on count (already listed by the app under Signal discipline; never call them skipped, ignored or acted on):	1	noise
+L2	stock_analyzer/intelligence_report.py|_system_prompt|a1|- Never recommend buying or selling a specific name.	1	noise
+L2	stock_analyzer/intelligence_report.py|_system_prompt|w3|The entry calls this report judges are the app's New Position, Add to Winner and Enter Now calls.	1	noise
+L2	stock_analyzer/journal_read.py|failure_line|w3|trades_unread: the trade journal couldn't be read — no buy-list, intraday pick or Watchlist Enter Now this run	1	relay
+L2	stock_analyzer/macro_playbook.py|_action_detail|h1|Hold current position.	1	EcPlaybookFramePreTrade
+L2	stock_analyzer/macro_playbook.py|build_post_event_analysis|h2|Hold — limited direct exposure.	1	PostEventHoldVoice
+L2	stock_analyzer/macro_playbook.py|build_post_event_analysis|h7|Hold and reassess at next catalyst.	1	PostEventHoldVoice
+L2	stock_analyzer/macro_protect_relay.py|_sale_text|s1|🏠 Act Today: sell all of {}; {}.	1	relay
+L2	stock_analyzer/macro_protect_relay.py|_sale_text|s1|🏠 Act Today: sell {} {} of {}; {}.	1	relay
+L2	stock_analyzer/macro_read.py|failure_line|w3|macro_unread: the macro calendar couldn't be read — no buy-list, intraday pick or Watchlist Enter Now this run	1	relay
+L2	stock_analyzer/monthly_entry_calls.py|<module>|w3|Enter Now	1	noise
+L2	stock_analyzer/monthly_entry_calls.py|acted_rule_caption|w3|Newer reports count a buy on the call day or within {}, and include Add to Winner and Enter Now calls.	1	noise
+L2	stock_analyzer/monthly_entry_calls.py|rule_note|w3|Acted on = a buy of that name on the call day or within {} after it (New Position, Add to Winner and Enter Now calls; an Enter Now on a name you already held is left out).	2	noise
+L2	stock_analyzer/monthly_entry_calls.py|rule_note|w3|{} Enter Now name(s) the app withdrew the same day (it held them later) are in neither count either.	1	noise
+L2	stock_analyzer/monthly_entry_calls.py|scope_words|w3|distinct entry-call tickers (New Position, Add to Winner, Enter Now)	1	noise
+L2	stock_analyzer/monthly_entry_calls.py|scope_words|w3|entry calls (New Position, Add to Winner, Enter Now)	1	noise
+L2	stock_analyzer/news_intelligence.py|llm_score_batch|h5|Apply financial domain knowledge: FDA approval = bullish, earnings beat = bullish, analyst upgrade = bullish, 'don't sell' = bullish, regulatory delay = bearish, earnings miss = bearish, analyst downgrade = bearish, layoffs = bearish.	1	noise
+L2	stock_analyzer/news_intelligence.py|rescore_news_items_llm|h5|Apply financial domain knowledge: FDA approval = bullish, earnings beat = bullish, analyst upgrade = bullish, 'don't sell' = bullish, regulatory delay = bearish, earnings miss = bearish, analyst downgrade = bearish, layoffs = bearish.	1	noise
+L2	stock_analyzer/notify.py|<module>|w1|📉 SELL BEFORE EARNINGS	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/notify.py|_cap_note_core|h2|<div style="color:#94a3b8;font-size:11px;margin-top:3px">📐 Size capped by what you already hold — now ~{}% of the book.</div>	1	noise
+L2	stock_analyzer/notify.py|_cap_note_core|h2|<div style="color:#94a3b8;font-size:11px;margin-top:3px">📐 Size capped by what you already hold — now ~{}% of your net capital.</div>	1	noise
+L2	stock_analyzer/notify.py|_watchlist_non_buy_html|w2|NOT A BUY TODAY	1	CronBetaUnreadAppReads,PickFooterConfirmsNonBuy,StillReadyIgnoresAdds,FundPickFlipAfterEmail,WatchlistHeldSetIgnoresBroker,EmailKindFlipNoResend,EmailedUnbuiltWithheldEdt
+L2	stock_analyzer/notify.py|render_daily_action_email|s1|DRISHTA · Exit {} + Enter {}	1	EmailStopDisputeParity,EmailNoSellTrim
+L2	stock_analyzer/notify.py|render_daily_action_email|s1|TRIM {} more	1	EmailStopDisputeParity,EmailNoSellTrim
+L2	stock_analyzer/notify.py|render_daily_action_email|w3|cleared the same ENTER NOW checks 📋 Watchlist applies (score, entry zone, risk/reward, portfolio fit); you hold none of the names listed.	1	CronBetaUnreadAppReads,PickFooterConfirmsNonBuy,StillReadyIgnoresAdds,FundPickFlipAfterEmail,WatchlistHeldSetIgnoresBroker,EmailKindFlipNoResend,EmailedUnbuiltWithheldEdt
+L2	stock_analyzer/notify.py|render_daily_action_email|w3|📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies (score, entry zone, risk/reward, portfolio fit); you hold none of them.	1	CronBetaUnreadAppReads,PickFooterConfirmsNonBuy,StillReadyIgnoresAdds,FundPickFlipAfterEmail,WatchlistHeldSetIgnoresBroker,EmailKindFlipNoResend,EmailedUnbuiltWithheldEdt
+L2	stock_analyzer/notify.py|render_pullback_email|d6|</div> {}{} {} </div> <div style="color:#a8a29e;font-size:13px"> This is awareness, not a directive — pullback timing isn't predictable, exposure is.	1	PullbackEmailAwareness
+L2	stock_analyzer/notify.py|render_test_email|h3|No action needed.	1	noise
+L2	stock_analyzer/notify.py|render_watchlist_entries_email|w3|<div style="max-width:640px;margin:0 auto"> <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;font-weight:700;margin-bottom:4px"> DRISHTA · Watchlist Ready to Enter </div> <div style="font-family:Arial,Helvetica,sans-serif;color:#9ca3af;font-size:12px;margin-bottom:16px"> {} watchlist name{} newly cleared ENTER NOW · {} ET </div> {} {} {} {} <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;margin-top:18px; border-top:1px solid #292524;padding-top:10px"> These watchlist names newly cleared the same ENTER NOW checks 📋 Watchlist applies interactively (score, entry zone, risk/reward, portfolio fit).	2	DeadEmailRenders
+L2	stock_analyzer/own_chart_hold.py|<module>|w2|Not a buy today — its own chart reads EXIT	1	relay
+L2	stock_analyzer/page_sizing.py|<module>|w2|Not a buy today: 🏠 Home withdrew it today; its reason couldn't be read.	1	relay
+L2	stock_analyzer/perf_advisor.py|<module>|w2|No sell today	1	BestPracticeAdviceCopy
+L2	stock_analyzer/pick_order.py|order_text|w2|Buy today{}: {}{} {}	1	relay
+L2	stock_analyzer/portfolio.py|alerts|a1|📉 **{}** signal turned bearish with {}% gain — consider taking partial profits{}	1	BearishSignalAlertAdvice
+L2	stock_analyzer/portfolio.py|rebalance_actions|s2|Weight {}% with earnings {}: at or under the {}% earnings-week line but over the {}% single-name trigger, so the standing trim to {}% applies	1	EarningsAlertHandsOff
+L2	stock_analyzer/portfolio.py|rebalance_actions|w1|Earnings {}: at or under the {}% earnings-week line, so the standing {}% ceiling trim applies before the report (the same earnings-week rule the 🏠 Brief and 🔔 Catalyst Watch use).	1	EarningsAlertHandsOff
+L2	stock_analyzer/portfolio_thesis.py|_build_prose|h2|No new deployments and no active reduce calls — a hold-and-watch week.	1	ThesisDeployingNoneSized
+L2	stock_analyzer/predictive_analytics.py|<module>|w3|Watchlist Enter Now	1	noise
+L2	stock_analyzer/protective_resend.py|<module>|w1|SELL BEFORE EARNINGS	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/protective_resend.py|stop_breach_directive|s1|Sell all {} shares at next open — mechanical stop rule.	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/protective_resend.py|stop_breach_directive|s1|Sell all {} shares at the open only if {} is still at or below ${} (the stop ${} + {}%).	1	EmailStopDisputeParity,EmailNoSellTrim,StopNotesNoDecision
+L2	stock_analyzer/realloc_targets.py|targets|h1|Hold the cash.	2	relay
+L2	stock_analyzer/realloc_targets.py|targets|p1|Reallocate to:	1	relay
+L2	stock_analyzer/rebuy_after_loss_readout.py|check_lines|s1|(re-buy {} other)	1	noise
+L2	stock_analyzer/redeploy_buy_check.py|_entry_leg|h8|New entries wait for the release.	1	relay
+L2	stock_analyzer/redeploy_buy_check.py|_entry_leg|h8|New {} entries wait for the release.	1	relay
+L2	stock_analyzer/report_day.py|rebalance_note|s1|sell {} {} before the report	1	relay
+L2	stock_analyzer/report_day.py|rebalance_note|w1|sell {} {} before the report	1	relay
+L2	stock_analyzer/research_report.py|_entry_zone|w2|No entry zone: the decision above isn't Buy today.	2	relay
+L2	stock_analyzer/research_report.py|_watchlist_step|s1|Add {} to your 📋 Watchlist {}.	1	relay
+L2	stock_analyzer/research_report.py|_watchlist_step|s1|Add {} to your 📋 Watchlist.	1	relay
+L2	stock_analyzer/risk_advisor.py|build_risk_advisor_recommendations|s1|Sell {} of **{}** (	1	TuneupSellNotDecided
+L2	stock_analyzer/risk_advisor.py|build_risk_advisor_recommendations|s1|Sell {} of **{}** ({} sh,	1	TuneupSellNotDecided
+L2	stock_analyzer/risk_advisor.py|build_risk_advisor_recommendations|s1|Sell {} of **{}** {}: portfolio beta drops **{} → {}** (saving ≈${} in a 10% correction).	1	TuneupSellNotDecided
+L2	stock_analyzer/risk_off_pace.py|held_line|h1|Hold the rest.	1	relay
+L2	stock_analyzer/risk_off_session.py|<module>|h1|Hold the rest.	1	relay
+L2	stock_analyzer/risk_off_session.py|_carried_done_line|h1|Hold the rest.	2	relay
+L2	stock_analyzer/risk_off_session.py|_one_name_line|h1|Hold the rest.	4	relay
+L2	stock_analyzer/risk_off_session.py|carry_clause|s1|Trim {} more {} of {}: the rest of the {}% risk-off trim of {} ({} {}; you have sold {} of them{}).	1	relay
+L2	stock_analyzer/risk_off_session.py|done_text|h1|Hold the rest.	2	relay
+L2	stock_analyzer/risk_off_session.py|remainder_clause|s1|Trim {} more {} of {}: the rest of {} {}% risk-off trim (you already sold {} {} of {} {}).	1	relay
+L2	stock_analyzer/sector_unpriced.py|page_line|w3|Enter Now is held for {} names until {} be priced.	1	relay
+L2	stock_analyzer/sector_unpriced.py|page_line|w3|⚠️ {} couldn't be priced and {}'t in the app's sector map, so Enter Now is held for every name the sector cap covers until {} be priced.	1	relay
+L2	stock_analyzer/self_track_record.py|gate_held_caption|h1|A hold the capture couldn't decide is shown apart, not graded.	1	noise
+L2	stock_analyzer/self_track_record.py|head_to_head_caption|h1|— a head-to-head against the engine (a hold the app couldn't record, e.g.	1	noise
+L2	stock_analyzer/sell_signal_trim.py|_build_card|s1|Sell all {} {} of {} {}: its composite score is in the Strong Sell zone and it {}{}.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_build_card|w1|SELL — Sell signal before earnings	2	relay
+L2	stock_analyzer/sell_signal_trim.py|_build_card|w1|TRIM — Sell signal before earnings	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Sell {}.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Trim {} more {} of {}{}: the rest of its {}% Sell-signal trim (you already sold {} {} of {} {}).	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Trim {} of {} {} of {} {}: its composite score is in the Sell zone and it {}.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Trim {} of {} {} of {}: its composite score is in the Sell zone.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Trim {} {}: its composite score is in the Sell zone and it {}.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|s1|Trim {}: its composite score is in the Sell zone.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_definite_card|w1|TRIM — Sell signal before earnings	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_outcome_relay|s1|If {} hasn't reported yet, sell all of it before the report: see its card on 🏠 Act Today.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_outcome_relay|s1|If {} hasn't reported yet, sell {} {}{} of it before the report: see its card on 🏠 Act Today.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_outcome_relay|w1|If {} hasn't reported yet, sell all of it before the report: see its card on 🏠 Act Today.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|_outcome_relay|w1|If {} hasn't reported yet, sell {} {}{} of it before the report: see its card on 🏠 Act Today.	1	relay
+L2	stock_analyzer/sell_signal_trim.py|clause_text|s1|sell all of it	1	relay
+L2	stock_analyzer/sell_signal_trim.py|clause_text|s1|sell all {} {}	1	relay
+L2	stock_analyzer/sell_signal_trim.py|clause_text|s1|sell {} {}{}	1	relay
+L2	stock_analyzer/sell_signal_trim.py|playbook_relay|s1|Sell all of {}: see its card on 🏠 Act Today.{}	1	relay
+L2	stock_analyzer/sell_signal_trim.py|playbook_relay|s1|Trim {} {} of {}: see its card on 🏠 Act Today.{}	1	relay
+L2	stock_analyzer/sell_signal_trim.py|playbook_relay|s1|Trim {}: see its card on 🏠 Act Today for the size.{}	1	relay
+L2	stock_analyzer/sell_trigger_prefill.py|<module>|w1|Sell signal before earnings	1	relay
+L2	stock_analyzer/signal_reconciliation.py|reconcile_signals|h7|Hold off adding until the news catalyst clears.	1	relay
+L2	stock_analyzer/signal_reconciliation.py|reconcile_signals|h8|Wait for the news catalyst to clear before entering.	1	relay
+L2	stock_analyzer/signal_reconciliation.py|reconcile_signals|h8|Wait for the post-print setup.	2	relay
+L2	stock_analyzer/signals_card_decision.py|_review|w2|Sell today: the sale of {} on 🏠 Act Today.	1	relay
+L2	stock_analyzer/signals_card_decision.py|_review|w2|Sell today: 🏠 Act Today exits {}.	1	relay
+L2	stock_analyzer/signals_card_decision.py|_review|w2|Sell today: 🏠 Act Today's risk-off trim of {}.	1	relay
+L2	stock_analyzer/single_name_decision.py|_subshare_text|w2|No trim today: {} is over the {}% trim trigger, but its excess over the {}% ceiling is under one share at today's price.	1	relay
+L2	stock_analyzer/single_name_decision.py|decide|w2|No trim today: {} is under the {}% ceiling now, and 🏠 Act Today has no sale of it.	1	relay
+L2	stock_analyzer/single_name_decision.py|decide|w2|No trim today: {} is {}% of your book, at or over the {}% ceiling but not above the {}% single-name trim trigger, and 🏠 Act Today has no sale of it.	1	relay
+L2	stock_analyzer/single_name_decision.py|decide|w2|No trim today: {} reports {} and is at or under its {}% earnings-week line, so the earnings-week rule sizes no sale before the report.	1	relay
+L2	stock_analyzer/single_name_decision.py|decide|w2|No trim today: {} reports {}; it is over its {}% earnings-week line by less than one share at today's price.	1	relay
+L2	stock_analyzer/sizing_path.py|room_note|h2|Capped by what you already hold — {}% → {}% of net capital (cap {}%)	1	relay
+L2	stock_analyzer/sizing_path.py|room_note|h2|Capped by what you already hold — {}% → {}% of the book (cap {}%)	1	relay
+L2	stock_analyzer/sizing_path.py|size_position|h2|Capped by what you already hold — {}% → {}% of net capital	1	relay
+L2	stock_analyzer/sizing_path.py|size_position|h2|Capped by what you already hold — {}% → {}% of the book	1	relay
+L2	stock_analyzer/snapshot_context.py|<module>|d8|## TODAY'S BRIEF (the app's decisions — context only, do not change or add to them)	1	relay
+L2	stock_analyzer/stale_withhold.py|<module>|s1|A stop exit {} called is re-checked from your new share count.	1	relay
+L2	stock_analyzer/stale_withhold.py|<module>|s1|A stop exit {} called on a name you traded is re-checked from your new share count.	1	relay
+L2	stock_analyzer/stale_withhold.py|<module>|w2|📒 Add button hidden — no add today (see the hold above).	1	relay
+L2	stock_analyzer/stop_breach_timing.py|<module>|s1|Sell all {} at the next open — mechanical stop rule.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|clause|w2|sell now (the stop broke at {})	1	relay
+L2	stock_analyzer/stop_breach_timing.py|clause|w2|sell now if {} was at or below the stop then in force (the app couldn't confirm it), otherwise only if today closes below	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} at today's open — mechanical stop rule.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} at {} if {} or today's close was at or below the stop then in force; the app couldn't confirm {} and this page hasn't read today's — open 🏠 Home to re-check.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} at {} — mechanical stop rule.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} now if {} was at or below the stop then in force; the app couldn't confirm it.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} now: the stop broke at {} and today's open has passed.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|directive|s1|{}, sell all {} at {}.	1	relay
+L2	stock_analyzer/stop_breach_timing.py|email_directive|s1|Sell all {} at {} only if {} is still at or below ${} {}	1	relay
+L2	stock_analyzer/stop_breach_timing.py|email_directive|s1|Sell all {} now while {} is at or below ${} {}	1	relay
+L2	stock_analyzer/stop_price_dispute.py|card_parts|s1|No stop decision on today's price (sources disagree: {}, stop {}); if {} closes below {} today, sell all {} at {}, unless the two sources disagree on today's close, one at or below {} and one above.	1	relay
+L2	stock_analyzer/stop_price_dispute.py|card_parts|s1|No stop decision on {} (sources disagree: {}, stop {}); if {} closes below {} today, sell all {} at {}, unless the two sources disagree on today's close too, one at or below {} and one above.	1	relay
+L2	stock_analyzer/thesis_advisor.py|_format_authoring_prompt|d8|Engine read (context only — do not restate as a recommendation):	1	noise
+L2	stock_analyzer/thesis_card.py|detect_tension|d1|Neither reading overrides the other.	2	ThesisTensionNote
+L2	stock_analyzer/thesis_card.py|detect_tension|d2|consensus remains Strong Buy — a live disagreement between the two readings, disclosed here rather than resolved.	1	ThesisTensionNote
+L2	stock_analyzer/trade_analytics.py|build_behavioral_insights|a1|Consider reducing position sizes by 30–40% until you identify and fix the pattern.	1	BehavioralInsightsAdvice
+L2	stock_analyzer/trade_analytics.py|build_behavioral_insights|h5|Simultaneously, when a winner hits +15%, raise the trailing stop to lock in 50% of the gain — but don't sell.	1	BehavioralInsightsAdvice
+L2	stock_analyzer/trade_analytics.py|build_behavioral_insights|h8|Do not wait for break-even.	1	BehavioralInsightsAdvice
+L2	stock_analyzer/trend_hold.py|banner|h2|📉 Trend hold — S&P 500 is {} (as of {})	1	relay
+L2	stock_analyzer/trend_hold.py|card_hold_sentence|w2|Not a buy today: the S&P 500 trend couldn't be read.	1	relay
+L2	stock_analyzer/trend_hold.py|card_hold_sentence|w2|Not a buy today: the {}.	1	relay
+L2	stock_analyzer/trend_hold.py|failure_line|w3|— no buy-list, intraday pick or Watchlist Enter Now this run	1	relay
+L2	stock_analyzer/trend_hold.py|grow_hold|h2|📉 Trend hold — S&P 500 is {} (as of {}).	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: Act Today's {} {} comes first; this card re-checks beta after it's logged.	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: the app sells beta only through 🏠 Act Today's risk-off trim, which arms when portfolio beta is {} or higher and the market is risk-off (the S&P 500 below its {}-day average, or VIX at {} or higher).	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: today's beta sale is 🏠 Act Today's risk-off trim of {}.	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: 🏠 Act Today holds the next risk-off trim of {}, after a risk-off sale on an earlier session.	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: 🏠 Act Today's risk-off trim of {}, the app's beta sale, is already sold.	1	relay
+L2	stock_analyzer/tuneup_decision.py|<module>|w2|No beta trim today: 🏠 Act Today's risk-off trim of {}, the app's beta sale, is already sold; 🏠 Act Today holds the next risk-off trim of {}, after a risk-off sale on an earlier session.	1	relay
+L2	stock_analyzer/verdict_distance.py|buy_line|h7|{}; below it the verdict becomes Hold and the app doesn't buy {}.	1	noise
+L2	stock_analyzer/verdict_distance.py|buy_line|s1|{}; below it the verdict becomes Hold and the app doesn't buy {}.	1	noise
+L2	stock_analyzer/verdict_distance.py|buy_line|s1|{}; the app doesn't buy {} below it.	1	noise
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|**Keep on watchlist and wait for one of:** a composite score break above {}, a positive earnings surprise that re-rates the fundamentals, or a sector rotation that confirms the thesis.	1	WatchlistAdviceSiblings
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|**Wait for the earnings report.	1	WatchlistAdviceSiblings
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|The patience to wait for the right price is what separates disciplined investors from those who are always buying tops and selling bottoms.	1	WatchlistAdviceSiblings
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|Wait for post-earnings price action to establish new entry zone	1	WatchlistAdviceSiblings
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|ENTER NOW	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|Rather than issue a Remove or Enter Now call off a fabricated neutral score, the app is holding the verdict.	3	noise
+L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|Score below the {} Buy threshold — a Watchlist Enter Now after earnings still needs it	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	stock_analyzer/watchlist_card_call.py|<module>|w2|Not a buy today	1	relay
+L2	stock_analyzer/watchlist_fit_source.py|<module>|w3|⚠️ **Enter Now is held on this page today:** your holdings couldn't be loaded or priced here, so how each name would fit your book (sector concentration and portfolio beta) couldn't be checked.	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
+L2	stock_analyzer/watchlist_lane.py|_decide|w2|{}: no longer a buy today ({}).{}	1	relay
+L2	stock_analyzer/watchlist_lane.py|_decide|w2|{}: no longer a buy today (🏠 Grow Today holds it above).	1	relay
+L2	stock_analyzer/watchlist_lane.py|_decide|w2|{}: not a buy today ({}).	1	relay
+L2	stock_analyzer/watchlist_lane_view.py|<module>|w2|📋 No Watchlist buy now.	1	relay
+L2	stock_analyzer/watchlist_lane_view.py|<module>|w2|📋 No Watchlist buy now: the market is closed.	1	relay
+L2	stock_analyzer/watchlist_lane_view.py|<module>|w2|📋 Ready in today's scan, not a buy now:	1	relay
+L2	stock_analyzer/watchlist_mirror.py|<module>|w2|Not a buy today	1	relay
+L2	stock_analyzer/watchlist_mirror.py|<module>|w2|Not a buy today: today's scan set the Watchlist buys without it (it turned Ready, or joined your 📋 Watchlist, after that scan).	1	relay
+L2	stock_analyzer/watchlist_mirror.py|card_text|s1|Buy {} share{} (sized above).	1	relay
+L2	stock_analyzer/watchlist_mirror.py|no_share_view|w2|Not a buy today: {}.	1	relay
+L2	stock_analyzer/watchlist_mirror.py|veto_line|w2|Not a buy today: 🏠 Grow Today holds it ({}).	1	relay
+L2	stock_analyzer/young_holding_stop.py|none_notice_markdown|s1|⚠️ **No stop yet for {} holding{}.** Nothing in the app will tell you to exit {} until a stop exists:	1	relay
+L2	stock_analyzer/young_listing.py|_decided_lines|w2|No add today	1	relay
+L3	stock_analyzer/catalyst_stress.py::generate_catalyst_narrative	1	LlmNarrativeNoGuard
+L3	stock_analyzer/debate_agent.py::_call_haiku	1	DebateSecondOpinion
+L3	stock_analyzer/missed_opportunity.py::generate_missed_opportunity_patterns	1	LlmNarrativeNoGuard
+L3	stock_analyzer/premarket_stance.py::generate_stance	1	PremarketStanceVerdict
+L3	stock_analyzer/regime_stress.py::generate_regime_scenario	1	LlmNarrativeNoGuard
+L3	stock_analyzer/structural_scanner.py::generate_structural_narrative	1	LlmNarrativeNoGuard
+L3	stock_analyzer/thesis_cluster.py::generate_thesis_clusters	1	LlmNarrativeNoGuard

@@ -72,7 +72,7 @@
    - ~~BuyWindowSplit Part 0~~ done 2026-12-01 (`d623da52` + docs)
    - ~~GrowReadyUnsized (+ ScorecardBudgetDash)~~ shipped 2026-12-01 `0ca886a2` (round (b) C2)
 2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then ~~A2a~~ 3.0× leverage stopgap shipped 2026-12-01 `7867ed08` (G-38; owner leverage 2.2×, doesn't bind); ~~A2b~~ shipped 2026-12-02 (wash-sale note `ade028a0`, F-330; re-buy readout F-331, first counted read `--counted-read 2027-02-15`) ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
-3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
+3. ~~decision-consistency Phase 1~~ BUILT 2026-12-31 (lane C feat(decision): the registry + ratchet; docs/shipped-log.md); next Phase 2 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md)).
 4. BuyWindowSplit Part 1 (owner moved it ahead 2026-12-02; re-specced `09b2ac9d`, owner U1–U10 answered): ~~1a-i remainder floor~~ shipped 2026-12-03 `d1082a75` → 1a-ii held-by line → 1c one morning email (static mock first) → 1b "Not buying today" (owner applies the `released_at` DDL first) → LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
 
 

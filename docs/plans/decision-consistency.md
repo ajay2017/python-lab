@@ -1,5 +1,7 @@
 # Decision consistency — one call per name, stated the same everywhere
 
+**Status (2026-12-31, Phase 1 built):** Phase 1 D0-D5 BUILT (lane C; Opus review SHIP, 0 blocking after a FIX-FIRST round and a landing confirm): the registry `stock_analyzer/decision_surfaces.py` + `decision_surface_anchors.py`, the ratchet `tests/test_decision_surfaces.py` + `tests/_decision_surface_ast.py`, the baseline `scripts/decision_surface_baseline.tsv`, and the scan / rows scripts (gate slots 280-283). Known second voices are baselined against their register rows, two new L rows BehavioralInsightsAdvice and LlmNarrativeNoGuard. Next: Phase 2 (fix the baselined rows by the surface rule, shrinking the baseline).
+
 **Status (2026-12-30, Q8 shipped):** Phase 1 owner Q1-Q9 answered 2026-12-30 as recommended (c:/tmp/lane_c/dc_phase1/decisions.md). Q8 SHIPPED 2026-12-30 (lane A fix(macro), F-397): 📅 Pre-Event Playbook relays 🏠 Act Today per name via `macro_protect_relay`, sizes no sale. Next: Phase 1 D0-D5 build (lane C, gate slot 280); Phase 2 steps after it.
 
 **Status (2026-12-09 tidy):** OPEN, QUEUED in R9 (buy side, dormant; CLAUDE.md "What's queued", docs/queue.md); planner pass first; nothing built.

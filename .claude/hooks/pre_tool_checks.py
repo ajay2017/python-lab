@@ -2024,6 +2024,15 @@ _GATE_FILES = {
     # protective email reads; a wrong call offers a sized new buy on a name already owned, or
     # hides a real "Not protected" name.
     "stock_analyzer/broker_held.py",
+    # Decision-consistency Phase 1 (2026-12-31, docs/plans/decision-consistency.md; spec
+    # c:/tmp/lane_c/dc_phase1/spec_v2.md v2.2): the registry of which surface may state which
+    # decision, the ratchet test that fails when a new screen or email states a buy / size / sell
+    # without relaying the owner, and the shrink-only baseline of known second voices; a wrong
+    # entry lets a new second voice ship unseen, or files a real one as relay or noise.
+    "stock_analyzer/decision_surfaces.py",
+    "scripts/decision_surface_baseline.tsv",
+    "tests/test_decision_surfaces.py",
+    "tests/_decision_surface_ast.py",
     # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
     # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
     # name Grow holds today, or holds one Grow does not.

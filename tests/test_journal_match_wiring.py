@@ -152,10 +152,31 @@ def test_brief_act_today_and_synthesis_never_import_journal_match_view():
         assert "journal_match_view" not in src, f"{name}.py names journal_match_view"
     # Stronger: no stock_analyzer module other than the view itself imports it
     # (U7 reading the cache later would be a deliberate, reviewed change).
+    # decision_surfaces.py is the decision-consistency registry: it names every
+    # gated module as a MODULE_ROLES string and imports none of them, so it is
+    # checked below by its imports instead of by the substring.
     importers = [p.name for p in PKG.glob("*.py")
-                 if p.name != "journal_match_view.py"
+                 if p.name not in ("journal_match_view.py", "decision_surfaces.py")
                  and "journal_match_view" in p.read_text(encoding="utf-8")]
     assert not importers, f"modules naming journal_match_view: {importers}"
+    registry = PKG / "decision_surfaces.py"
+    if registry.exists():
+        reg_tree = ast.parse(registry.read_text(encoding="utf-8"))
+        imported = [a.name for n in ast.walk(reg_tree) if isinstance(n, ast.Import)
+                    for a in n.names]
+        imported += [f"{n.module or ''}.{a.name}" for n in ast.walk(reg_tree)
+                     if isinstance(n, ast.ImportFrom) for a in n.names]
+        imported += [n.module or "" for n in ast.walk(reg_tree)
+                     if isinstance(n, ast.ImportFrom)]
+        assert not [m for m in imported if "journal_match_view" in m], (
+            f"decision_surfaces.py imports journal_match_view: {imported}")
+        assert not [m for m in imported if m.split(".")[0] == "importlib"], (
+            f"decision_surfaces.py imports importlib: {imported}")
+        calls = [n for n in ast.walk(reg_tree) if isinstance(n, ast.Call)
+                 and isinstance(n.func, (ast.Name, ast.Attribute))
+                 and getattr(n.func, "id", getattr(n.func, "attr", "")) in
+                 ("import_module", "__import__")]
+        assert not calls, "decision_surfaces.py imports modules dynamically"
 
 
 def _home_notice_calls(tree):

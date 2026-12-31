@@ -205,6 +205,8 @@ pick it up mid-session. It also only fires for git commands run *through*
 Claude Code's Bash/PowerShell tools; it is not a real `.git/hooks/` script,
 so a manual `git commit`/`git push` from an external terminal is not covered.
 
+**Decision-consistency ratchet (2026-12-31, [plans/decision-consistency.md](plans/decision-consistency.md) Phase 1):** `tests/test_decision_surfaces.py` reads the registry in `stock_analyzer/decision_surfaces.py` (which surface may state which decision; 🏠 Grow Today owns buys and sizes, Act Today owns sells, stops and no-sale-today) and fails when app.py or a `stock_analyzer/` module gains a decision-producer call outside its owner (L1), a decision phrase outside it (L2), or an LLM prompt without its no-trade guard (L3), against the shrink-only baseline `scripts/decision_surface_baseline.tsv`. Each baseline line names the register row it is filed under, or `relay` / `relay:<surface>` (the owner's own text, or a named relay) / `noise` (L2 only: log lines, prompt text, false matches). A new decision surface needs a registry entry, its anchors in `stock_analyzer/decision_surface_anchors.py` and a baseline row: `python scripts/decision_surface_scan.py --write-baseline` keeps existing rows and marks new lines `?` for hand filing; `python scripts/decision_surface_rows.py` checks every row it names is open in `docs/bug-register.md`. A baseline line that disappears must be deleted (the count only shrinks).
+
 **CI:** `.github/workflows/tests.yml` runs the suite on push/PR touching
 `stock_analyzer/**` or `tests/**`; `.github/workflows/antipatterns-check.yml`
 runs `check_antipatterns.py` on push/PR touching `app.py`/`cron_runner.py`/

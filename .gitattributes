@@ -1,0 +1,3 @@
+# The decision-consistency ratchet baseline is byte-compared as LF (tests/test_decision_surfaces.py);
+# keep it LF on every checkout, including the hook snapshot under core.autocrlf=true.
+scripts/decision_surface_baseline.tsv text eol=lf
