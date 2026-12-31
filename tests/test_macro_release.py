@@ -54,7 +54,9 @@ def test_naive_now_used_as_et():
 
 def test_fed_policy_card_says_entries_stay_held_others_do_not():
     fed = refresh_macro_card(_card(_event_category="Fed Policy"), _now(12))
-    assert fed["trigger"].startswith("Released: check how it landed")
+    assert fed["trigger"].startswith(
+        "Released: the pre-event call has ended. The app makes no macro trade on affected names "
+        "after the release.")
     assert fed["trigger"].endswith("New entries in affected names stay held today.")
     other = refresh_macro_card(_card(_event_category="Economic"), _now(12))
     assert "stay held" not in other["trigger"]
@@ -65,7 +67,7 @@ def test_fed_card_carried_past_midnight_does_not_say_held_today():
     card = _card(_event_category="Fed Policy", _event_date=date(2026, 10, 28),
                  _event_time_et="14:00")
     out = refresh_macro_card(card, _now(1))
-    assert out["trigger"].startswith("Released: check how it landed")
+    assert out["trigger"].startswith("Released: the pre-event call has ended.")
     assert "stay held" not in out["trigger"]
 
 
@@ -102,7 +104,9 @@ def test_refresh_swaps_after_release_on_copy():
     out = refresh_macro_card(c, _now(12))
     assert out is not c
     assert out["directive"].startswith("Released at 08:30 ET")
-    assert out["trigger"].startswith("Released: check how it landed")
+    assert out["trigger"] == (
+        "Released: the pre-event call has ended. The app makes no macro trade on affected names "
+        "after the release.")
     assert c["directive"] == "Hold through the print"
 
 

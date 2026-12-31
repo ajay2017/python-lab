@@ -196,7 +196,7 @@ def risk_off_unranked_text(assess_result, armed) -> str | None:
             parts.append(f"{i['ticker']} (its beta couldn't be measured)")
     pronoun = "it" if len(parts) == 1 else "them"
     return (f"Not ranked for today's de-risk trim: {', '.join(parts)}. "
-            f"Review {pronoun} yourself alongside the de-risk cards.")
+            f"No de-risk trim is decided on {pronoun} today.")
 
 
 def email_lines(assess_result, armed) -> list[str]:

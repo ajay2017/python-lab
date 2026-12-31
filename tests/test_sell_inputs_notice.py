@@ -84,7 +84,8 @@ def test_k1_one_name():
         "ANT was left out of today's portfolio figures (no price from any provider, or its "
         "shares or cost on record can't be used), so its stop, exit and de-risk checks didn't "
         "run and the sector and single-name size limits and the portfolio beta were measured "
-        "without it. Check it at your broker before relying on today's calls.")
+        "without it. No stop, exit or de-risk decision on it today; this clears when it "
+        "prices again (refresh 🏠 Home).")
 
 
 def test_k1_several_names_sorted_and_plural():
@@ -94,8 +95,8 @@ def test_k1_several_names_sorted_and_plural():
         "ANT, BBB and CCC were left out of today's portfolio figures (no price from any "
         "provider, or their shares or cost on record can't be used), so their stop, exit and "
         "de-risk checks didn't run and the sector and single-name size limits and the portfolio "
-        "beta were measured without them. Check them at your broker before relying on today's "
-        "calls.")
+        "beta were measured without them. No stop, exit or de-risk decision on them today; "
+        "this clears when they price again (refresh 🏠 Home).")
 
 
 def test_k1_two_names_join_with_and():
@@ -110,8 +111,8 @@ def test_k1_three_state():
     assert its == [{
         "kind": "holding_unpriced", "short": "holding check couldn't be confirmed",
         "text": ("It couldn't be confirmed that every holding was priced this run, so a holding "
-                 "may have had no stop, exit or de-risk check. Check your broker before relying "
-                 "on today's calls.")}]
+                 "may have had no stop, exit or de-risk check. Today's calls cover the holdings "
+                 "that priced; this clears on a refresh that confirms every holding priced.")}]
 
 
 def test_k1_missing_unpriced_key_is_not_wired():
@@ -241,8 +242,8 @@ def test_k4_item():
                  "no card. The automatic stops couldn't be checked against your buys either: "
                  "each holding's stop stays at or above yesterday's saved stop where that still "
                  "applies, otherwise a simpler stop from the last close; one with no usable "
-                 "price history has none (listed separately). Refresh the page; if this stays, "
-                 "check your own exit levels.")}]
+                 "price history has none (listed separately). No decision on your Pre-Mortem exit "
+                 "commitments today; refresh the page to re-read the journal.")}]
 
 
 def test_k4_needs_true_exactly():
@@ -265,8 +266,8 @@ def test_k5_item_text_comes_from_benchmark_age_exit_note():
     assert ba.exit_note(_stale6(2)) == (
         "The S&P 500's last close in the exit check's 6-month history is from Wed Dec 2 "
         "(2 trading sessions old), so the lagging-the-market exits compared today's prices "
-        "with an old S&P 500 close: a deterioration trim or exit may be missing or wrong "
-        "today. Check the S&P 500 before acting on one.")
+        "with an old S&P 500 close. Today's deterioration calls are made on that close; "
+        "this clears when the history reads a current close.")
 
 
 def test_k5_one_session_is_singular():
@@ -520,18 +521,24 @@ def _kept(leg="vix", n=1, last=date(2026, 12, 2)):
     return {"leg": leg, "last_bar": last, "sessions_old": n, "kept": True}
 
 
-def test_note_default_is_unchanged():
+def test_note_default_says_only_that_the_reading_counts():
+    # B-W1 review: the default is the sentence true on every surface (the email footer and the
+    # posture captions print it on days with no de-risk trim); only trims_armed=True says trims.
     assert ba.note([_kept()], icon=False) == (
+        "VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off; "
+        "that reading counts today.")
+    assert ba.note([_kept()], icon=False) == ba.note([_kept()], icon=False, trims_armed=False)
+    assert ba.note([_kept()], icon=False, trims_armed=True) == (
         "VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off: "
-        "check today's VIX before acting on a de-risk trim.")
+        "today's de-risk trims are decided on that reading.")
 
 
 def test_note_trims_not_armed_variant():
     assert ba.note([_kept()], icon=False, trims_armed=False) == (
-        "VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off: "
-        "check today's VIX before trimming your highest-beta holdings yourself.")
+        "VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off; "
+        "that reading counts today.")
     assert ba.note([_kept("spy", 2, date(2026, 11, 30))], trims_armed=False).endswith(
-        "check today's S&P 500 before trimming your highest-beta holdings yourself.")
+        "and reads risk-off; that reading counts today.")
 
 
 def test_note_trims_not_armed_leaves_a_dropped_leg_alone():
@@ -539,16 +546,16 @@ def test_note_trims_not_armed_leaves_a_dropped_leg_alone():
     assert ba.note([dropped], trims_armed=False) == ba.note([dropped])
 
 
-def test_kept_note_joins_a_risk_off_item_with_the_yourself_wording():
+def test_kept_note_joins_a_risk_off_item_with_the_no_trim_wording():
     ro = {"text": "Risk-off de-risk check couldn't run: x.", "short": "de-risk check couldn't fully run"}
     its = scn.items({"risk_off_unchecked": ro, "benchmark_stale": [_kept()]})
     assert its[0]["text"] == ro["text"] + " " + ba.note([_kept()], icon=False, trims_armed=False)
-    assert its[0]["text"].endswith("before trimming your highest-beta holdings yourself.")
+    assert its[0]["text"].endswith("and reads risk-off; that reading counts today.")
 
 
-def test_standalone_benchmark_item_keeps_acting_on_a_de_risk_trim():
+def test_standalone_benchmark_item_says_the_trims_are_decided_on_that_reading():
     its = scn.items({"benchmark_stale": [_kept()], "risk_off_armed": True})
-    assert its[0]["text"].endswith("before acting on a de-risk trim.")
+    assert its[0]["text"].endswith("today's de-risk trims are decided on that reading.")
 
 
 # ═════════════════ benchmark_age.frame_age: the time-context matrix ═════════════════

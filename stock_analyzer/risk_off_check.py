@@ -37,7 +37,7 @@ from stock_analyzer import regime_read
 from stock_analyzer import risk_window
 from stock_analyzer.constants import RISK_OFF_TREND_MA, RISK_OFF_VIX_LEVEL
 
-_ADVICE = "Review your highest-beta holdings yourself before adding risk."
+_DECISION = "No de-risk trim is decided today."
 
 # The one-line "short" every surface that can't fit the full text prints (Home header,
 # dock; `sell_check_notice` reads it). A legacy dict with no "short" reads SHORT_NOT.
@@ -77,7 +77,7 @@ def _both_unread_text(phrase: str) -> str:
     return (
         "Risk-off de-risk check couldn't run: your portfolio beta couldn't be "
         f"measured, and {phrase} {verb}, so the check had "
-        "nothing to go on today. " + _ADVICE
+        "nothing to go on today. " + _DECISION
     )
 
 
@@ -95,21 +95,21 @@ def _regime_unread_text(read, book_phrase, trend_ma, vix_threshold) -> str:
             f"500's history was too short for the {avg} check today, so the market "
             "regime is unknown. "
             + book + f"either signal (VIX at {threshold} or more, or the S&P 500 "
-            f"below its {avg} average) would have armed a de-risk trim. " + _ADVICE
+            f"below its {avg} average) would have armed a de-risk trim. " + _DECISION
         )
     if trend_unread and vix_unread:
         return (
             "Risk-off de-risk check couldn't run: neither VIX nor the S&P 500's "
             "1-year history could be read today, so the market regime is unknown. "
             + book + f"either signal (VIX at {threshold} or more, or the S&P 500 "
-            f"below its {avg} average) would have armed a de-risk trim. " + _ADVICE
+            f"below its {avg} average) would have armed a de-risk trim. " + _DECISION
         )
     if vix_unread:
         return (
             "Risk-off de-risk check couldn't fully run: VIX couldn't be read today, "
             "so the market regime is only partly known (the S&P 500 is not below "
             f"its {avg} average). " + book + f"a VIX reading of {threshold} or more "
-            "would have armed a de-risk trim. " + _ADVICE
+            "would have armed a de-risk trim. " + _DECISION
         )
     if read.get("trend_unread_why") == "short_history":
         opening = f"the S&P 500's history was too short for the {avg} check today"
@@ -123,7 +123,7 @@ def _regime_unread_text(read, book_phrase, trend_ma, vix_threshold) -> str:
     return (
         f"Risk-off de-risk check couldn't fully run: {opening}, so the market "
         f"regime is only partly known ({vix_text}). " + book + "the S&P 500 "
-        f"closing below its {avg} average would have armed a de-risk trim. " + _ADVICE
+        f"closing below its {avg} average would have armed a de-risk trim. " + _DECISION
     )
 
 
@@ -180,8 +180,7 @@ def derisk_unchecked(
             text = (
                 "Risk-off de-risk check couldn't run: the market is in a risk-off regime ("
                 + "; ".join(reasons)
-                + "), but your portfolio beta couldn't be measured, so no de-risk trim "
-                "was considered today. " + _ADVICE
+                + "), but your portfolio beta couldn't be measured. " + _DECISION
             )
         else:
             kind = "both_unread"

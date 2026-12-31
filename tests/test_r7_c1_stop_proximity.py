@@ -375,8 +375,7 @@ def test_k6_macro_unread_true_adds_the_item():
     assert its == [{
         "kind": "macro_unread", "short": "macro calendar couldn't be read",
         "text": ("The macro-event calendar couldn't be read this run, so no pre-event trim or "
-                 "macro card could be raised today. Check the Economic Calendar before relying "
-                 "on today's calls."),
+                 "macro sell call is decided today. This clears when the calendar reads again."),
     }]
     assert scn.KIND_MACRO_UNREAD == "macro_unread"
 
@@ -485,6 +484,6 @@ def test_app_upcoming_catalysts_strip_shows_the_unread_chip():
 
 def test_app_synth_schema_version_is_bumped_with_its_reason():
     line = next(l for l in _APP.splitlines() if "_SYNTH_SCHEMA_VER =" in l)
-    assert "_SYNTH_SCHEMA_VER = 90" in line and "AtRiskBriefSilent" in line
+    assert "_SYNTH_SCHEMA_VER = 91" in line and "AtRiskBriefSilent" in line
     assert "was 62:" in line
 

@@ -96,7 +96,7 @@ def _benchmark_item(kept):
     legs only (a stale leg that reads risk-off, so the check ran and armed on an old bar), or
     None when there are none. The text has no leading warning sign: every surface adds its own."""
     short = benchmark_age.kept_short(kept)
-    text = benchmark_age.note(kept, icon=False)
+    text = benchmark_age.note(kept, icon=False, trims_armed=True)   # only here: trims exist
     if short is None or text is None:
         return None
     return {"kind": KIND_BENCHMARK, "short": short, "text": text}
@@ -140,8 +140,9 @@ def _unpriced_item(si):
     if raw is None:
         return ({"kind": KIND_UNPRICED, "short": UNPRICED_NOT_CONFIRMED_SHORT,
                  "text": ("It couldn't be confirmed that every holding was priced this run, so a "
-                          "holding may have had no stop, exit or de-risk check. Check your broker "
-                          "before relying on today's calls.")}, set())
+                          "holding may have had no stop, exit or de-risk check. Today's calls cover "
+                          "the holdings that priced; this clears on a refresh that confirms "
+                          "every holding priced.")}, set())
     if not isinstance(raw, dict):
         return None, set()
     names = sorted({t for t in (_tick(k) for k in raw) if t})
@@ -153,8 +154,9 @@ def _unpriced_item(si):
             "record can't be used), so "
             f"{'its' if one else 'their'} stop, exit and de-risk checks didn't run and the sector "
             "and single-name size limits and the portfolio beta were measured without "
-            f"{'it' if one else 'them'}. Check {'it' if one else 'them'} at your broker before "
-            "relying on today's calls.")
+            f"{'it' if one else 'them'}. No stop, exit or de-risk decision on "
+            f"{'it' if one else 'them'} today; this clears when {'it' if one else 'they'} "
+            f"{'prices' if one else 'price'} again (refresh 🏠 Home).")
     short = f"{names[0]} couldn't be checked" if one else f"{len(names)} holdings couldn't be checked"
     return {"kind": KIND_UNPRICED, "short": short, "text": text}, set(names)
 
@@ -225,8 +227,7 @@ def _no_stop_item(rows):
 # in place of an empty list when the calendar couldn't be read.
 MACRO_CALENDAR_UNREAD_CHIP = "Macro calendar couldn't be read"
 _K6_TEXT = ("The macro-event calendar couldn't be read this run, so no pre-event trim or macro "
-            "card could be raised today. Check the Economic Calendar before relying on today's "
-            "calls.")
+            "sell call is decided today. This clears when the calendar reads again.")
 
 
 def _macro_unread_item(si):
@@ -287,8 +288,9 @@ def _premortem_item():
                      "would show no card. The automatic stops couldn't be checked against your "
                      "buys either: each holding's stop stays at or above yesterday's saved stop "
                      "where that still applies, otherwise a simpler stop from the last close; one "
-                     "with no usable price history has none (listed separately). Refresh the "
-                     "page; if this stays, check your own exit levels.")}
+                     "with no usable price history has none (listed separately). No decision on "
+                     "your Pre-Mortem exit commitments today; refresh the page to re-read the "
+                     "journal.")}
 
 
 def items(daily_brief, owned=None):
@@ -326,7 +328,7 @@ def items(daily_brief, owned=None):
             # DROPPED clear leg is exactly why a leg reads unread, and a KEPT tripped leg is why
             # the regime armed (so a beta-unmeasured disclosure exists). The note joins its text
             # (short unchanged), so the header never counts one sell check twice. No de-risk trim
-            # card exists beside this item, so a kept leg's sentence points at the owner's own trim.
+            # card exists beside this item, so a kept leg's sentence says only that its reading counts.
             note = benchmark_age.note(dropped + kept, icon=False, trims_armed=False)
             if note:
                 ro = {**ro, "text": ro["text"] + " " + note}

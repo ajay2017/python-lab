@@ -166,4 +166,4 @@ def peak_caveat(basis, ticker) -> str:
     else:
         why = f"The trade journal has no open buy for {t}"
     return (f"{why}, so this peak is the highest close of the last {n} sessions, which may be "
-            f"from before you bought {t}. Check the drop against your own buy before acting.")
+            f"from before you bought {t}; the call is made on that peak.")

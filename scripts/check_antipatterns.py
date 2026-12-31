@@ -162,7 +162,8 @@ Rules (each an AST signature, low false-positive by design):
       recommendation", "your call", "worth confirming", "not a reason to ignore", "not a signal
       to act", "not a prediction", "verify against your broker", "verify on your broker", "check
       your broker", "proceed carefully", "consider sizing down", "not a buy signal", "decide for
-      yourself", "recommend initiating", "does not recommend buying"). The app decides, it does not inform (CLAUDE.md "Operating
+      yourself", "recommend initiating", "does not recommend buying"; and, in stock_analyzer/ only,
+      `_DISCLAIMER_PHRASES_ENGINE`: "before acting", "before relying", "yourself", "check your own"). The app decides, it does not inform (CLAUDE.md "Operating
       posture", owner 2026-12-20): text beside a decision that disclaims it ("awareness only;
       this never changes a recommendation") is a second voice, and was false once a gate
       existed (the leverage stopgap). Batch 1d added this rule; the ~100 sites that existed
@@ -268,6 +269,12 @@ _DISCLAIMER_PHRASES = (
     # name stands in their place. ("pure awareness" is NOT listed: it also sits at other sites.)
     "not a buy signal", "decide for yourself", "recommend initiating", "does not recommend buying",
 )
+# B-W1 (2026-12-31, DeRiskUnreadYourself / CheckBeforeActingEngineLines; spec c:/tmp/lane_c/sell/
+# spec.md 2.13 / 2.15): the hand-back phrases that stand in for a decision ("check X before acting",
+# "review it yourself"). Checked ONLY in stock_analyzer/ (the engine wording and the email renders in
+# notify.py), not in app.py or cron_runner.py: a hit there is the User Guide or another lane's batch.
+_DISCLAIMER_PHRASES_ENGINE = ("before acting", "before relying", "yourself", "check your own")
+_DISCLAIMER_ENGINE_SCOPE = "stock_analyzer/"
 _DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 
 # Files in scope: the two runtimes + the pure-logic package. Tests and scripts
@@ -642,7 +649,10 @@ class _Visitor(ast.NodeVisitor):
         """DISCLAIMER_TEXT: one hit per occurrence of a listed phrase in `text`."""
         norm = " ".join(text.split())
         low = norm.lower()
-        for phrase in _DISCLAIMER_PHRASES:
+        phrases = _DISCLAIMER_PHRASES
+        if self.rel.startswith(_DISCLAIMER_ENGINE_SCOPE):
+            phrases = phrases + _DISCLAIMER_PHRASES_ENGINE
+        for phrase in phrases:
             start = 0
             while True:
                 i = low.find(phrase, start)

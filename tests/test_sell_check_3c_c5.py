@@ -220,7 +220,7 @@ def test_email_one_name_is_the_plan_wording():
         "ANT: 11 sessions of price history, fewer than the 50 the deterioration exit check "
         "needs, so no trend-break or lagging-the-market exit can fire on it yet.",
         "Not ranked for today's de-risk trim: ANT (10 daily returns; a beta needs 20). "
-        "Review it yourself alongside the de-risk cards.",
+        "No de-risk trim is decided on it today.",
     ]
 
 
@@ -232,7 +232,7 @@ def test_email_several_names_pluralise():
     assert lines[1] == (
         "Not ranked for today's de-risk trim: ANT (10 daily returns; a beta needs 20), "
         "XYZ (29 daily returns; a beta needs 20). "
-        "Review them yourself alongside the de-risk cards.")
+        "No de-risk trim is decided on them today.")
 
 
 def test_one_session_and_one_return_use_the_singular():
@@ -247,7 +247,7 @@ def test_unknown_cause_variant():
     a = {"det_unassessed": [], "beta_unmeasured": [{"ticker": "ANT", "returns": None}]}
     assert yc.risk_off_unranked_text(a, True) == (
         "Not ranked for today's de-risk trim: ANT (its beta couldn't be measured). "
-        "Review it yourself alongside the de-risk cards.")
+        "No de-risk trim is decided on it today.")
 
 
 def test_unranked_line_only_when_armed_and_someone_is_unranked():
@@ -338,7 +338,7 @@ def test_brief_key_is_text_when_armed_and_a_name_is_unranked():
     b = _brief(fragility={"severity": "caution"}, vix_level=RISK_OFF_VIX_LEVEL + 10)
     assert b["risk_off_unranked"] == (
         "Not ranked for today's de-risk trim: AAA (10 daily returns; a beta needs 20). "
-        "Review it yourself alongside the de-risk cards.")
+        "No de-risk trim is decided on it today.")
 
 
 def test_brief_key_is_none_when_not_armed_or_nobody_is_unranked():
@@ -541,7 +541,7 @@ def test_young_coverage_is_a_gate_file():
 def test_synth_schema_is_53_and_keeps_the_c4b_clause_under_was_52():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 90  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 91  # bumped: ")
     assert "risk_off_unranked" in line.split("; was 52:")[0]
     assert "; was 52: the Brief result carries deterioration_basis" in line
     assert "; was 51: the memo bundle carries _concentration_recs" in line

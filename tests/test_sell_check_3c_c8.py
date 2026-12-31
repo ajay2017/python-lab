@@ -228,9 +228,9 @@ def test_note_kept_both_legs_joined_with_a_space():
                     _entry("vix", date(2026, 12, 2), 1, True)])
     assert text == (
         "⚠ The S&P 500's last close is from Mon Nov 30 (2 trading sessions old) and reads "
-        "risk-off: check today's S&P 500 before acting on a de-risk trim. "
-        "⚠ VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off: "
-        "check today's VIX before acting on a de-risk trim.")
+        "risk-off; that reading counts today. "
+        "⚠ VIX's last close is from Wed Dec 2 (1 trading session old) and reads risk-off; "
+        "that reading counts today.")
 
 
 def test_note_is_plain_text():
@@ -321,7 +321,9 @@ def test_a_kept_leg_with_a_real_beta_unmeasured_disclosure_is_one_item_not_two()
     assert len(its) == 1 and its[0]["kind"] == "risk_off"
     assert its[0]["short"] == ro["short"]
     assert its[0]["text"] == ro["text"] + " " + ba.note(stale, icon=False, trims_armed=False)
-    assert its[0]["text"].endswith("before trimming your highest-beta holdings yourself.")
+    assert its[0]["text"].endswith("and reads risk-off; that reading counts today.")
+    # B-W1: the decision sentence is said once (the beta-unmeasured text owns it).
+    assert its[0]["text"].lower().count("no de-risk trim is decided today") == 1
     assert sell_check_notice.header_short(its) == ro["short"]
 
 
@@ -336,7 +338,7 @@ def test_dropped_plus_kept_plus_a_risk_off_item_is_one_item():
 
 
 def test_a_kept_leg_on_a_calm_book_says_nothing():
-    # no trim exists, so no "before acting on a de-risk trim" prompt and no amber Signals head
+    # no trim exists, so no "today's de-risk trims are decided" line and no amber Signals head
     brief = {"risk_off_unchecked": None, "risk_off_armed": False, "benchmark_stale": _SPY_KEPT}
     assert sell_check_notice.items(brief) == []
     head = {"kind": "clear", "text": "ok", "note": None}
@@ -352,7 +354,7 @@ def test_a_brief_without_the_armed_key_reads_as_not_armed():
 def test_a_kept_leg_with_trims_and_no_risk_off_item_is_one_benchmark_item():
     its = sell_check_notice.items({"benchmark_stale": _SPY_KEPT, "risk_off_armed": True})
     assert its == [{"kind": "benchmark_stale", "short": "de-risk check read old S&P 500 data",
-                    "text": ba.note(_SPY_KEPT, icon=False)}]
+                    "text": ba.note(_SPY_KEPT, icon=False, trims_armed=True)}]
 
 
 def test_items_without_the_key_or_with_an_empty_list_say_nothing_extra():
@@ -399,9 +401,9 @@ def test_header_and_lines_read_well_for_a_lone_kept_item():
     assert head["kind"] == "unchecked"
     assert head["text"] == ("⚠️ No signal-driven actions, but this is not an all-clear: today's "
                             "Brief says the de-risk check read old S&P 500 data (see 🏠 Home).")
-    assert sell_check_notice.texts(its) == [ba.note(_SPY_KEPT, icon=False)]
+    assert sell_check_notice.texts(its) == [ba.note(_SPY_KEPT, icon=False, trims_armed=True)]
     lines = sell_check_notice.snapshot_lines(its)
-    assert lines[1] == "- " + ba.note(_SPY_KEPT, icon=False)
+    assert lines[1] == "- " + ba.note(_SPY_KEPT, icon=False, trims_armed=True)
     na = sell_check_notice.no_alerts_note(("success", "ok"), its, "unchecked")
     assert na["tone"] == "neutral"
 
@@ -672,7 +674,7 @@ def test_forward_sim_gets_the_effective_vix_and_the_raw_spy_frame():
 def test_synth_schema_is_54():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 90  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 91  # bumped: ")
     assert "; was 53: the Brief result carries risk_off_unranked" in line
 
 

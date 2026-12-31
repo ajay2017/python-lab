@@ -13,7 +13,7 @@ The rule (U6, zero tolerance against an existing anchor, no new constant):
   `data.previous_trading_day(today)`.
 * A stale leg that `regime_read.read_regime` reads CLEAR is DROPPED: its effective input is
   None, so the regime reads it as UNREAD (never as clear).
-* A stale leg that reads TRIPPED is KEPT, with a note to check today's value: arming on old
+* A stale leg that reads TRIPPED is KEPT, with a note that its reading counts today: arming on old
   data is the cautious direction, and a tripped leg may not be silently un-armed.
 * An undated input (a frame without a DatetimeIndex, a VIX with no date) is never flagged.
 
@@ -40,8 +40,6 @@ from stock_analyzer.constants import RISK_OFF_TREND_MA, RISK_OFF_VIX_LEVEL
 
 _LEGS = ("spy", "vix")
 _LEG_NAME = {"spy": "The S&P 500", "vix": "VIX"}
-# Inside "check today's ...": the S&P 500 reads without its article ("today's S&P 500").
-_LEG_TODAY = {"spy": "S&P 500", "vix": "VIX"}
 _LEG_SHORT = {"spy": "S&P 500", "vix": "VIX"}
 _ICON = "⚠ "
 
@@ -149,25 +147,29 @@ def _sentence(e, icon: bool, trims_armed: bool = True) -> str:
     when = (f"{_LEG_NAME[e['leg']]}'s last close is from {_fmt_date(e['last_bar'])} "
             f"({_age_phrase(n)})")
     if e.get("kept"):
-        # A kept leg joined to a risk_off item (no de-risk trim exists there) points at the
-        # owner's own trim; the standalone benchmark item (trims exist) keeps "acting on".
-        tail = ("acting on a de-risk trim." if trims_armed
-                else "trimming your highest-beta holdings yourself.")
-        body = (f"{when} and reads risk-off: check today's {_LEG_TODAY[e['leg']]} before "
-                f"{tail}")
+        # A kept leg joined to a risk_off item (no de-risk trim exists there; that item's own
+        # text already says no trim is decided, so this sentence never repeats it) says the old
+        # reading counts; the standalone benchmark item (trims exist) says they are decided on it.
+        if trims_armed:
+            body = f"{when} and reads risk-off: today's de-risk trims are decided on that reading."
+        else:
+            body = f"{when} and reads risk-off; that reading counts today."
     else:
         body = (f"{when}, so it isn't counted as clear today: the risk-off de-risk check "
                 "treats it as unread.")
     return (_ICON if icon else "") + body
 
 
-def note(stale, *, icon: bool = True, trims_armed: bool = True):
+def note(stale, *, icon: bool = True, trims_armed: bool = False):
     """One sentence per stale leg, joined with a space; None for an empty or bad list.
 
     `icon=False` drops the leading warning sign (for a surface that adds its own).
-    `trims_armed=False` is the variant for a KEPT leg's note joined to a risk_off item, where
-    no de-risk trim card exists: it ends "before trimming your highest-beta holdings yourself"
-    instead of "before acting on a de-risk trim". A dropped leg's sentence is unchanged."""
+    A KEPT leg's sentence ends "; that reading counts today." by default, which is true on
+    every surface: the email footer, the posture captions and the risk_off item all print it on
+    days with no de-risk trim (B-W1 review). `trims_armed=True` is ONLY for a caller that knows
+    the check produced trims (`sell_check_notice._benchmark_item`, read when the Brief's
+    `risk_off_armed` is True): it ends ": today's de-risk trims are decided on that reading."
+    A dropped leg's sentence is unchanged."""
     try:
         good = _usable(stale)
         if not good:
@@ -228,7 +230,7 @@ def exit_note(age):
             return None
         return (f"The S&P 500's last close in the exit check's 6-month history is from "
                 f"{_fmt_date(last_bar)} ({_age_phrase(n)}), so the lagging-the-market exits "
-                "compared today's prices with an old S&P 500 close: a deterioration trim or "
-                "exit may be missing or wrong today. Check the S&P 500 before acting on one.")
+                "compared today's prices with an old S&P 500 close. Today's deterioration calls "
+                "are made on that close; this clears when the history reads a current close.")
     except Exception:
         return None

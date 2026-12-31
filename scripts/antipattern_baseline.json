@@ -471,12 +471,24 @@
       "POLICY_DECISION_IN_RENDER\u001fnow_et.hour < ALERT_EOD_HOUR_ET": 1,
       "POLICY_DECISION_IN_RENDER\u001fnow_et.hour < CRON_INTRADAY_START_HOUR_ET": 1
     },
+    "stock_analyzer/act_sell_mention.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | ent book: not built yet, failed, {}); open \ud83c\udfe0 Home before acting on the plan below.": 1
+    },
     "stock_analyzer/analyst_intel.py": {
       "DISCLAIMER_TEXT\u001fawareness only | he article. Empty list if none. Context (for your awareness only \u2014 do not include in output): the downstream appli": 1,
-      "DISCLAIMER_TEXT\u001fcontext only | = {}. Analyst ratings captured here are awareness context only and never a directive. Output STRICT JSON ONLY \u2014 ": 1
+      "DISCLAIMER_TEXT\u001fcontext only | = {}. Analyst ratings captured here are awareness context only and never a directive. Output STRICT JSON ONLY \u2014 ": 1,
+      "DISCLAIMER_TEXT\u001fyourself |  number (if explicitly stated \u2014 do NOT compute it yourself, else null). - Do NOT compute averages, means, or": 1
+    },
+    "stock_analyzer/behind_close_guard.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | Judged on {} ({}): {}, so check the live price before acting.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | checks used the older close. Check the live price before acting.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | ffer by a few cents): {}, so check the live price before acting.": 1
     },
     "stock_analyzer/broker_screenshot.py": {
       "NAIVE_DATE_TODAY\u001fdatetime.date.today()": 1
+    },
+    "stock_analyzer/budget_view.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | \u26a0\ufe0f Resolve Act Today risk alerts before acting.": 1
     },
     "stock_analyzer/bundle_loader.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001f_row.get(\"analysts\") or []": 1,
@@ -530,16 +542,24 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fgrow_bundle.get(\"info\") or {}": 1
     },
     "stock_analyzer/debrief_advisor.py": {
+      "DISCLAIMER_TEXT\u001fyourself | ill-open and not-judged signals; never count them yourself) - Concentration creep: added to a name already a": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fpackage.get(\"behavioral\") or {}": 1
     },
     "stock_analyzer/decision_bucket.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fitem.get(\"action\") or {}": 2
     },
     "stock_analyzer/earnings_advisor.py": {
+      "DISCLAIMER_TEXT\u001fyourself |  from them. They are listed so you can weigh them yourself; the stop and the sizing rules above are what pro": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001f(earnings_context or {}).get(ticker) or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"revisions\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"risk_metrics\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fheld_data.get(ticker) or {}": 1
+    },
+    "stock_analyzer/earnings_date.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | : {}. Check the company's investor-relations page before acting.": 1
+    },
+    "stock_analyzer/earnings_intel.py": {
+      "DISCLAIMER_TEXT\u001fyourself | n the article (\"beat by 7.6%\"). Do NOT compute it yourself. null if not stated. - \"actual_revenue\" / \"estima": 1
     },
     "stock_analyzer/earnings_move_forecast.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001f_data.fetch_earnings_calendar(from_str, to_str) or []": 1
@@ -574,6 +594,10 @@
     },
     "stock_analyzer/notify.py": {
       "DISCLAIMER_TEXT\u001fawareness only | margin-bottom:16px\"> Chore report \u00b7 built {} ET \u00b7 awareness only, never gates a recommendation </div> {} {} {} <di": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting |  you have nothing to exit. Open \ud83c\udfe0 Home to confirm before acting on the pick below.</div></div>": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | luded. <b>Verify price is still in the entry zone before acting</b> (intraday moves can leave it). Advisory \u2014 you": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | lue \u2014 verify the size against your actual account before acting.</div></div>": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | sory only \u2014 verify price is still near this level before acting. Composite clears a bar; it does not rank which n": 1,
       "DISCLAIMER_TEXT\u001finformational only | n DRISHTA to act. Early-warning WATCH velocity is informational only (the position has not yet reached TRIM). Signal-w": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fe.get(\"sizing\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fp.get(\"sizing\") or {}": 1,
@@ -611,6 +635,13 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001finputs.get(\"lessons\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001finputs.get(\"macro\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001finputs.get(\"portfolio\") or {}": 1
+    },
+    "stock_analyzer/protective_coverage.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting |  before that day's close, so check the live price before acting on any call for {}.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | copy ({}), not a fresh read: check the live price before acting.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | hecked against an old close. Check the live price before acting.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | nd exit checks may be wrong: check the live price before acting.": 2,
+      "DISCLAIMER_TEXT\u001fbefore acting | nds {}, not at the {} close: check the live price before acting.": 1
     },
     "stock_analyzer/providers/finnhub_provider.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"buzz\") or {}": 1
@@ -664,6 +695,9 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fpick.get(\"xref\") or {}": 1
     },
     "stock_analyzer/signal_reconciliation.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | e full score is neutral. Review the Analysis page before acting.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | ext earnings date couldn't be confirmed. Check it before acting.": 2,
+      "DISCLAIMER_TEXT\u001fbefore acting | score hasn't loaded yet. Open Analysis to confirm before acting.": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001f(xref or {}).get(\"verdict_reconciled\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fbundle.get(\"rec\") or {}": 1
     },
@@ -706,7 +740,13 @@
     "stock_analyzer/ticker_resolver.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fgetattr(result, \"quotes\", None) or []": 1
     },
+    "stock_analyzer/trade_analytics.py": {
+      "DISCLAIMER_TEXT\u001fyourself | hen the timer expires, exit \u2014 no negotiation with yourself. The discipline is in the pre-commitment, not the": 1
+    },
     "stock_analyzer/trade_review.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | inimum, raise the conviction bar (composite \u2265 75) before acting that day. Calendar timing may be a hidden drag.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | s on the next entry; revisit the deviation_reason before acting on external info next time.": 1,
+      "DISCLAIMER_TEXT\u001fbefore relying | Review the <b>{}</b> trades before relying on that trigger again; new entries follow \ud83d\udcc8 Grow ": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001f(match_info or {}).get(\"matched\", []) or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fmetrics.get(\"app_followed\", {}) or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fmetrics.get(\"deviated\", {}) or {}": 1,
@@ -717,6 +757,9 @@
       "DISCLAIMER_TEXT\u001fcontext only | Also held today by other checks (context only: {}):": 1
     },
     "stock_analyzer/watchlist_advisor.py": {
+      "DISCLAIMER_TEXT\u001fbefore acting | ng the verdict. Re-check later or verify manually before acting. This is a data gap, not a change in the thesis.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | ta sources typically recover \u2014 or verify manually before acting. This is a data gap, not a change in the thesis.": 1,
+      "DISCLAIMER_TEXT\u001fbefore acting | trading sessions have accrued, or verify manually before acting. This is a data gap, not a change in the thesis.": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"f_signals\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"rec\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"revisions\") or {}": 1,

@@ -969,6 +969,31 @@ class TestDisclaimerText:
     def test_ignores_docstrings_comments_and_deciding_text(self, code):
         assert self._hits(code) == [], code
 
+    @pytest.mark.parametrize("text", [
+        "Check the S&P 500 before acting on one.",
+        "Check it at your broker before relying on today's calls.",
+        "Review them yourself alongside the de-risk cards.",
+        "Refresh the page; if this stays, check your own exit levels.",
+    ])
+    def test_engine_hand_back_phrases_are_flagged_only_in_stock_analyzer(self, text):
+        # B-W1 (2026-12-31): the engine-only phrases. app.py / cron_runner.py are out of scope
+        # (the User Guide and other lanes' batches), so the same literal there is not a hit.
+        code = f'x = "{text}"'
+        v = ca._Visitor(code, rel="stock_analyzer/risk_off_check.py")
+        v.visit(ast.parse(code))
+        assert [s for r, s in v.hits if r == "DISCLAIMER_TEXT"], text
+        v = ca._Visitor(code, rel="app.py")
+        v.visit(ast.parse(code))
+        assert [s for r, s in v.hits if r == "DISCLAIMER_TEXT"] == [], text
+
+    def test_the_b_w1_decision_lines_are_not_flagged(self):
+        from stock_analyzer import macro_release, risk_off_check
+        for text in (risk_off_check._DECISION, macro_release._TRIGGER_AFTER_RELEASE):
+            code = f"x = {text!r}"
+            v = ca._Visitor(code, rel="stock_analyzer/x.py")
+            v.visit(ast.parse(code))
+            assert [s for r, s in v.hits if r == "DISCLAIMER_TEXT"] == [], text
+
     def test_a_string_in_the_body_after_a_docstring_is_still_flagged(self):
         code = 'def f():\n    """Doc."""\n    return "awareness only"'
         assert len(self._hits(code)) == 1

@@ -109,7 +109,8 @@ def test_none_fragility_armed_by_the_trend_leg():
     assert "downtrend" in r["reasons"][0]
     assert r["text"].startswith("Risk-off de-risk check couldn't run: the market is in a risk-off regime (")
     assert r["reasons"][0] in r["text"]
-    assert "no de-risk trim was considered today" in r["text"]
+    assert "no de-risk trim was considered today" not in r["text"]
+    assert r["text"].endswith("couldn't be measured. No de-risk trim is decided today.")
 
 
 def test_none_fragility_armed_by_the_vix_leg():
@@ -154,8 +155,7 @@ def test_beta_unmeasured_text_is_byte_identical_to_the_pre_change_string():
         "text": (
             "Risk-off de-risk check couldn't run: the market is in a risk-off regime ("
             f"S&P 500 is below its {RISK_OFF_TREND_MA}-day average (downtrend)), but your "
-            "portfolio beta couldn't be measured, so no de-risk trim was considered "
-            "today. Review your highest-beta holdings yourself before adding risk."),
+            "portfolio beta couldn't be measured. No de-risk trim is decided today."),
         "short": "de-risk check couldn't run",      # additive, 3C C4a
     }
     both = derisk_unchecked(None, _spy(True), _HIGH_VIX)
@@ -172,7 +172,7 @@ def test_beta_unmeasured_text_does_not_depend_on_which_unmeasured_shape(fr, regi
 
 
 # ── regime_unread / both_unread texts (plan §6) ───────────────────────────────
-_TAIL = " Review your highest-beta holdings yourself before adding risk."
+_TAIL = " No de-risk trim is decided today."
 _BOOK = {"caution": "more volatile than the market",
          "fragile": "would fall outsized in a routine pullback"}
 _AVG = f"{RISK_OFF_TREND_MA}-day"
@@ -224,7 +224,7 @@ def test_regime_unread_text_both_legs_unread(sev, regime):
 def test_regime_unread_appends_no_coverage_note():
     # the book beta WAS measured, so a coverage "unmeasured" note has nothing to explain
     r = _d({"severity": "caution"}, "vix_unread", coverage=_cov("unmeasured"))
-    assert r["text"].endswith("before adding risk.") and "ANT" not in r["text"]
+    assert r["text"].endswith("No de-risk trim is decided today.") and "ANT" not in r["text"]
 
 
 @pytest.mark.parametrize("regime,phrase,verb", [
@@ -335,7 +335,7 @@ def test_partial_coverage_appends_no_note():
     cov = _cov("partial", unmeasured_pct=4.0)
     assert risk_window.display_note(cov)        # the note exists ...
     r = derisk_unchecked(None, _spy(True), _CALM_VIX, coverage=cov)
-    assert r["text"].endswith("before adding risk.")   # ... but is not appended
+    assert r["text"].endswith("No de-risk trim is decided today.")   # ... but is not appended
     assert "measured without" not in r["text"]
 
 
@@ -344,7 +344,7 @@ def test_partial_coverage_appends_no_note():
 def test_full_or_absent_coverage_appends_nothing(cov):
     bare = derisk_unchecked(None, _spy(True), _CALM_VIX)
     assert derisk_unchecked(None, _spy(True), _CALM_VIX, coverage=cov)["text"] == bare["text"]
-    assert bare["text"].endswith("before adding risk.")
+    assert bare["text"].endswith("No de-risk trim is decided today.")
 
 
 def test_a_raising_display_note_does_not_raise(monkeypatch):
@@ -352,7 +352,7 @@ def test_a_raising_display_note_does_not_raise(monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(risk_off_check.risk_window, "display_note", _boom)
     r = derisk_unchecked(None, _spy(True), _CALM_VIX, coverage=_cov())
-    assert r is not None and r["text"].endswith("before adding risk.")
+    assert r is not None and r["text"].endswith("No de-risk trim is decided today.")
 
 
 # ── fail visible ──────────────────────────────────────────────────────────────
@@ -366,7 +366,7 @@ def test_a_raising_regime_read_returns_the_loud_both_unread_dict(monkeypatch):
             "Risk-off de-risk check couldn't run: your portfolio beta couldn't be "
             "measured, and the market regime couldn't be read either, so the check "
             "had nothing to go on today. "
-            "Review your highest-beta holdings yourself before adding risk."),
+            "No de-risk trim is decided today."),
             "short": "de-risk check couldn't run"}      # additive, 3C C4a
 
 
@@ -403,7 +403,7 @@ def test_every_text_is_plain_no_dollar_no_markdown_no_html(fr, regime):
     if r is not None:
         for bad in ("$", "**", "<", ">", "`"):
             assert bad not in r["text"]
-        assert r["text"].endswith(("before adding risk.", "."))
+        assert r["text"].endswith(("No de-risk trim is decided today.", "."))
 
 
 def test_defaults_are_the_constants():
@@ -514,7 +514,7 @@ def test_brief_caution_book_with_vix_unread_is_regime_unread_and_act_unchanged()
 
 def test_brief_without_risk_coverage_still_discloses_without_the_note():
     b = _brief(fragility=None, spy_trend_df=_spy(True), vix_level=_CALM_VIX)
-    assert b["risk_off_unchecked"]["text"].endswith("before adding risk.")
+    assert b["risk_off_unchecked"]["text"].endswith("No de-risk trim is decided today.")
 
 
 # ── source-pinned wiring (app.py has no importable tests) ─────────────────────

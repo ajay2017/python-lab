@@ -157,8 +157,7 @@ def test_premarket_missing_risk_coverage_logs_not_built(monkeypatch, capsys):
 # ── RiskListwiseYoung C4: a risk-off de-risk check that could not run ─────────
 _RO_TEXT = ("Risk-off de-risk check couldn't run: the market is in a risk-off regime "
             "(S&P 500 is below its 200-day average (downtrend)), but your portfolio beta "
-            "couldn't be measured, so no de-risk trim was considered today. Review your "
-            "highest-beta holdings yourself before adding risk.")
+            "couldn't be measured. No de-risk trim is decided today.")
 
 
 def test_premarket_risk_off_unchecked_logs_footers_and_reddens_but_still_sends(monkeypatch, capsys):

@@ -106,7 +106,8 @@ def test_peak_caveat_names_the_fallback_window_and_stays_quiet_otherwise():
     for basis in ("journal_unreadable", "lots_failed", "no_journal_buy"):
         t = sco.peak_caveat(basis, "aaa")
         assert str(DETERIORATION_PEAK_FALLBACK_BARS) in t and "AAA" in t
-        assert "Check the drop against your own buy before acting." in t
+        assert "which may be from before you bought AAA; the call is made on that peak." in t
+        assert "before acting" not in t
         assert "$" not in t and "**" not in t
     assert "The trade journal couldn't be read" in sco.peak_caveat("journal_unreadable", "A")
     assert "no open buy for AAA" in sco.peak_caveat("no_journal_buy", "AAA")

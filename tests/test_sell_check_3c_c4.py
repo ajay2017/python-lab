@@ -215,7 +215,7 @@ def test_regime_unread_text_vix_unread_and_spy_short(sev, book):
         f"history was too short for the {_N}-day check today, so the market regime is "
         f"unknown. Your book is {book}, so either signal (VIX at {_T:g} or more, or the "
         f"S&P 500 below its {_N}-day average) would have armed a de-risk trim. "
-        "Review your highest-beta holdings yourself before adding risk.")
+        "No de-risk trim is decided today.")
     assert "Neither" not in r["text"] and "neither" not in r["text"]
     assert r["short"] == "de-risk check couldn't run"
 
@@ -541,7 +541,7 @@ def test_synth_sig_carries_the_deterioration_basis_of_the_guarded_6mo_read():
 def test_synth_schema_names_the_basis_in_the_bumped_or_was_52_part():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 90  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 91  # bumped: ")
     assert "deterioration_basis" in line.split("; was 51:")[0]
     assert "; was 51: the memo bundle carries _concentration_recs" in line
 

@@ -13,7 +13,8 @@ from __future__ import annotations
 from stock_analyzer.constants import NYSE_REGULAR_OPEN_ET
 from stock_analyzer.market_time import ET
 
-_TRIGGER_AFTER_RELEASE = "Released: check how it landed before acting on affected names."
+_TRIGGER_AFTER_RELEASE = ("Released: the pre-event call has ended. The app makes no macro trade "
+                          "on affected names after the release.")
 # entry_eligibility.macro_block_map never lifts a same-day Fed Policy hold, so
 # only that category may say new entries stay held.
 _FED_HELD_TAIL = " New entries in affected names stay held today."

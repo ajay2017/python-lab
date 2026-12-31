@@ -156,8 +156,8 @@ def test_readout_label_regime_caption_and_schedule_anchor():
 # ── Brief memo version ───────────────────────────────────────────────────────
 
 def test_synth_schema_is_bumped_for_the_advisor_sector_rec_change():
-    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: [^;]*; was 89: [^;]*; was 88: [^;]*; was 87: [^;]*; was 86: [^;]*; was 85: [^;]*; was 84: [^;]*; was 83: [^;]*; was 82: [^;]*; was 81: ([^;]*); was 80: A6 C2, ", _SRC)
-    assert m and int(m.group(1)) == 90   # 89 -> 90 by DisputeGraceRepeats (S2b day 2), 88 -> 89 by CondClauseNotRebased (B-F), 87 -> 88 by XcheckStraddleStop (S2b), 81 -> 82 by XcheckGrowTodaySize C3b, 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1), 86 -> 87 by FallingNameEnterNow D1 C3+C4: this entry is now "was 81:"
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: [^;]*; was 90: [^;]*; was 89: [^;]*; was 88: [^;]*; was 87: [^;]*; was 86: [^;]*; was 85: [^;]*; was 84: [^;]*; was 83: [^;]*; was 82: [^;]*; was 81: ([^;]*); was 80: A6 C2, ", _SRC)
+    assert m and int(m.group(1)) == 91   # 90 -> 91 by B-W1, 89 -> 90 by DisputeGraceRepeats (S2b day 2), 88 -> 89 by CondClauseNotRebased (B-F), 87 -> 88 by XcheckStraddleStop (S2b), 81 -> 82 by XcheckGrowTodaySize C3b, 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1), 86 -> 87 by FallingNameEnterNow D1 C3+C4: this entry is now "was 81:"
     assert "RiskAdvisorElevatedVsRoom" in m.group(2)
 
 
