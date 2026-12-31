@@ -163,6 +163,7 @@ MODULE_ROLES: dict[str, str] = {
     "stock_analyzer.ai_models_view": NO_CALL,
     "stock_analyzer.analysis_fit_hold": OWNER,
     "stock_analyzer.analysis_verdict_line": RELAY,
+    "stock_analyzer.app_value_readout": NO_CALL,
     "stock_analyzer.ask_room_links": INPUT,
     "stock_analyzer.behind_close_guard": OWNER,
     "stock_analyzer.behind_stop_line": OWNER,

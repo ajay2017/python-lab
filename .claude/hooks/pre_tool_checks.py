@@ -2008,6 +2008,10 @@ _GATE_FILES = {
     # rule checks decides (a sale built and cleared like an undisputed close breach, or no stop sale);
     # without that record, a fresh watch. A wrong read sells on a data fault or leaves a real breach unsold.
     "stock_analyzer/stop_dispute_repeat.py",
+    # App-value test readout (2026-12-31, owner go; docs/plans/app-value-test.md, frozen 2026-12-31):
+    # computes T1 / P and picks the §4 building decision at the 2027-02-15 / 2027-06-30 reads; an
+    # unreviewed edit could change a frozen test before its read (like exit_flicker_readout).
+    "stock_analyzer/app_value_readout.py",
     # XcheckRateLimitCachedClean (2026-12-30, lane B ESDP spec v4 §1): decides whether a price
     # cross-check read counts as checked and may be cached (a rate-limited read is used this render,
     # never cached) and the line that names held names with no reading; a wrong call caches a
