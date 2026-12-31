@@ -2003,6 +2003,11 @@ _GATE_FILES = {
     # disputed last close is a watch that pauses adds); a wrong call sells on a data fault or hides a
     # real breach on 🔴 Act Today.
     "stock_analyzer/stop_price_dispute.py",
+    # XcheckRateLimitCachedClean (2026-12-30, lane B ESDP spec v4 §1): decides whether a price
+    # cross-check read counts as checked and may be cached (a rate-limited read is used this render,
+    # never cached) and the line that names held names with no reading; a wrong call caches a
+    # rate-limited read as a clean check, or passes an unchecked holding as checked, on 🔴 Act Today.
+    "stock_analyzer/xcheck_read.py",
     # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
     # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
     # name Grow holds today, or holds one Grow does not.

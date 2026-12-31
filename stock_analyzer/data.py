@@ -46,6 +46,19 @@ def crosscheck_prices(tickers: list[str]) -> dict[str, dict]:
     return _orch.crosscheck_batch(tickers)
 
 
+def crosscheck_source_names() -> list[str]:
+    """The two sources `crosscheck_batch` calls (the live-price primary and the validator, its
+    `_live_price_providers()[0]` / `[1]`), so a caller can read their api_health `rate_limits`
+    around one `crosscheck_prices` call (XcheckRateLimitCachedClean). `[]` when the layer is off
+    or the chain can't be read."""
+    if not _C.DATA_MULTISOURCE_ENABLED:
+        return []
+    try:
+        return [p.name for p in _orch._live_price_providers()[:2]]
+    except Exception:
+        return []
+
+
 def crosscheck_validator_degraded() -> str | None:
     """Name of the price source whose failure is pausing the live-price
     cross-check (the primary first, then the validator), else None. Lets the UI

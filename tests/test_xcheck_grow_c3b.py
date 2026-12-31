@@ -93,7 +93,10 @@ def _measure_fn(held_names, batch, one):
         log["one"].append(name)
         return one.get(name)
 
+    # XcheckRateLimitCachedClean (2026-12-30): a held name reads Home's one held read
+    # (`_xc_stamped`); the outer stamped read is stubbed only to prove it is never re-called.
     ns = {"_xc_held_names": set(held_names), "_xc_key": tuple(sorted(held_names)),
+          "_xc_stamped": batch,
           "_cached_price_xcheck_stamped": _batch, "_price_xcheck_one": _one}
     mod = ast.Module(body=[node], type_ignores=[])
     ast.fix_missing_locations(mod)
@@ -113,7 +116,7 @@ def test_measure_reads_the_held_batch_once_and_other_names_one_by_one():
     out = fn(["HELD1", "NEW1", "HELD2"])
     assert out["HELD1"] is batch and out["HELD2"] is batch
     assert out["NEW1"] == {"rows": {}, "measured_at": _at(10, 1)}
-    assert len(log["batch"]) == 1 and log["one"] == ["NEW1"]
+    assert log["batch"] == [] and log["one"] == ["NEW1"]   # no second held batch
 
 
 def test_measure_passes_a_failed_read_through_as_none_not_a_pass():
@@ -251,9 +254,10 @@ def test_the_held_batch_is_one_stamped_cache_and_home_reads_it_by_the_shared_key
     assert len(stamped) == 1 and "_cached_price_xcheck_stamped(_xc_key)" in stamped[0]
     assert any("_xc_stamped['rows']" in x for x in xcs)
     assert not any("_cached_price_xcheck(tuple(" in x for x in xcs)
-    for name in ("_cached_price_xcheck_stamped_ok", "_cached_price_xcheck_stamped"):
-        fn = _fn(name)
-        assert len(fn.decorator_list) == 1
+    # XcheckRateLimitCachedClean (2026-12-30): only the success read is cached; the wrapper
+    # is uncached so a failed or rate-limited read is never pinned.
+    assert len(_fn("_cached_price_xcheck_stamped_ok").decorator_list) == 1
+    assert not _fn("_cached_price_xcheck_stamped").decorator_list
     stamped_ok = ast.unparse(_fn("_cached_price_xcheck_stamped_ok"))
     assert "'measured_at': _now_et()" in stamped_ok and "crosscheck_prices(" in stamped_ok
     # no second writer of price_xcheck_history appears

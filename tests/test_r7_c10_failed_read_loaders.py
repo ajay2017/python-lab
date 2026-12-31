@@ -180,11 +180,20 @@ def test_price_xcheck_pair_returns_none_not_empty_set_on_failure():
     assert _ttl(ok) == 300
     _raises_and_never_returns_from_a_handler(ok)
     w = _fn("_cached_price_xcheck_stamped")
-    handler_returns = [r.value for t in ast.walk(w) if isinstance(t, ast.Try)
-                       for h in t.handlers for r in ast.walk(h) if isinstance(r, ast.Return)]
-    assert handler_returns and all(
-        isinstance(v, ast.Constant) and v.value is None for v in handler_returns)
-    assert _ttl(w) == 300
+    # XcheckRateLimitCachedClean (2026-12-30): the wrapper is no longer cached (a failure is
+    # re-measured on the next rerun, bounded by the provider cooldown), and its one non-None
+    # handler return is the rate-limited read carried by `xcheck_read.UncachedRead` (used for
+    # this render, never cached). Every other handler still returns None, never {}.
+    handlers = [h for t in ast.walk(w) if isinstance(t, ast.Try) for h in t.handlers]
+    carrier = [h for h in handlers if "UncachedRead" in ast.unparse(h.type)]
+    assert len(carrier) == 1
+    assert [ast.unparse(r.value) for r in ast.walk(carrier[0]) if isinstance(r, ast.Return)] == [
+        f"{carrier[0].name}.result"]
+    other_returns = [r.value for h in handlers if h is not carrier[0]
+                     for r in ast.walk(h) if isinstance(r, ast.Return)]
+    assert other_returns and all(
+        isinstance(v, ast.Constant) and v.value is None for v in other_returns)
+    assert not w.decorator_list, "the wrapper is uncached: a None is never pinned for 5 minutes"
     d = _fn("_cached_price_xcheck")
     assert not d.decorator_list, "the derivation is not cached itself: rows and stamp stay one measurement"
     assert "_cached_price_xcheck_stamped" in ast.unparse(d) and "None" in ast.unparse(d)
