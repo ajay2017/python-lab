@@ -421,11 +421,12 @@ def test_headless_engine_passes_both_kwargs_from_one_drift_excuses_call():
 def test_app_home_passes_the_untimed_kwarg_and_the_renderer_reads_it():
     from tests._ast_cache import shared_tree
     tree = shared_tree(_ROOT / "app.py")
-    decides = _calls(tree, "decide_drift_banner")
-    assert decides, "app.py no longer calls decide_drift_banner"
-    for c in decides:
-        assert {"recent_trade_tickers", "untimed_trade_shares"} <= _kw(c)
-    assert len(_calls(tree, "drift_excuses")) == len(decides)
+    # WatchlistHeldSetIgnoresBroker A1: Home's verdict comes from `_buy_held_now` ->
+    # `broker_held.held_state` -> `broker_held.drift_verdict` (the one builder, pinned above for its
+    # two kwargs); app.py itself no longer calls decide_drift_banner / drift_excuses
+    assert not _calls(tree, "decide_drift_banner") and not _calls(tree, "drift_excuses")
+    assert [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+            and n.func.id == "_buy_held_now"], "app.py Home no longer reads the helper"
     assert not _calls(tree, "tickers_traded_since")
     renderer = next(n for n in ast.walk(tree)
                     if isinstance(n, ast.FunctionDef)

@@ -477,7 +477,7 @@ def test_the_memo_signature_carries_the_term_before_the_sell_signal_term_which_s
 
 def test_the_schema_is_87_with_d1_c3_c4_first_and_this_reason_kept_as_was_86():
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 91  # bumped: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 86: WithheldCompositeSellUnchecked (S1), " in line   # 86 -> 87 by FallingNameEnterNow D1 C3+C4
     assert "; was 85: MacroTrimRepeatsAfterLog (S3), " in line

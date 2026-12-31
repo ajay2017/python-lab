@@ -123,8 +123,14 @@ def test_the_lane_leg_has_its_own_try_and_an_unread_fallback():
 def test_held_set_includes_todays_buys_and_the_sold_set_is_todays_sales():
     fn = _fn("_lane_held_sold")
     body = ast.unparse(fn)
-    assert "lane_held_set" in body and "buys_on_et_day" in body and "tickers_sold_on" in body
+    # WatchlistHeldSetIgnoresBroker A1: the held set is `_buy_held_now`'s (the cron's own builder:
+    # holdings, today's buys and Robinhood's names), not `lane_held_set` over the priced frame
+    assert "_buy_held_now" in body and "tickers_sold_on" in body
+    assert not _calls(fn, "lane_held_set") and not _calls(fn, "buys_on_et_day")
+    assert "held_now" in {a.arg for a in fn.args.kwonlyargs}
     assert "except Exception" in body and "return (None, None)" in body
+    buy = _fn("_buy_held_now")
+    assert "broker_held.held_state" in ast.unparse(buy) and "buys_on_et_day" in ast.unparse(buy)
 
 
 def test_strict_allocations_take_an_optional_min_read_at():

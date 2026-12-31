@@ -268,7 +268,7 @@ def test_synth_schema_keeps_this_commits_reason_as_was_82_and_81_kept_as_was_81(
     # 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3, 83 -> 84 by BreachBuildMarginSplit (S2a), 84 -> 85 by MacroTrimRepeatsAfterLog (S3), 85 -> 86 by WithheldCompositeSellUnchecked (S1), 86 -> 87 by FallingNameEnterNow D1 C3+C4: this commit's reason is "was 82"
     line = next(ln for ln in _src().splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
     m = re.match(r"\s*_SYNTH_SCHEMA_VER = (\d+)  # bumped: (.*)$", line)
-    assert m and m.group(1) == "91"   # 90 -> 91 by B-W1; 89 -> 90 by DisputeGraceRepeats (S2b day 2); 88 -> 89 by CondClauseNotRebased (B-F)
+    assert m and m.group(1) == "92"   # 91 -> 92 by WatchlistHeldSetIgnoresBroker A1; 90 -> 91 by B-W1; 89 -> 90 by DisputeGraceRepeats (S2b day 2); 88 -> 89 by CondClauseNotRebased (B-F)
     assert "; was 82: XcheckGrowTodaySize C3b, " in line
     assert "price_held_picks" in m.group(2).split("; was 82:")[1].split("; was 81:")[0]
     assert "; was 81: RiskAdvisorElevatedVsRoom C3, " in line

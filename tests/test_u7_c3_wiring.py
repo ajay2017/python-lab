@@ -149,7 +149,7 @@ def test_publish_and_plan_take_the_whole_helper_dict():
     pub = _top_def("_publish_new_position_budget")
     assert [a.arg for a in pub.args.args] == [
         "raw_brief", "ncap", "price_map", "port_df", "lane_inputs", "brief_built_at",
-        "restamp_read"]   # GroupReReadAfterTrade C3 appended `restamp_read`
+        "restamp_read", "held_now"]   # GroupReReadAfterTrade C3 appended `restamp_read`; WatchlistHeldSetIgnoresBroker A1 `held_now`
     plan = _top_def("_budget_downstream_plan")
     assert [a.arg for a in plan.args.args][:2] == ["ncap", "asks"]
     for fn in (pub, plan):
@@ -265,8 +265,12 @@ def test_render_broker_drift_takes_and_gets_a_sizing_clause():
 
 
 def test_home_drift_block_reads_the_module_level_snapshot_loader():
-    tries = [n for n in ast.walk(_TREE) if isinstance(n, ast.Try)
-             and _calls(n, "decide_drift_banner")]
+    # WatchlistHeldSetIgnoresBroker A1: Home's verdict is `_buy_held_now`'s, which loads the snapshot
+    # through the same module-level cached loader, once, inside its own try (no decide_drift_banner
+    # call is left in app.py)
+    assert not _calls(_TREE, "decide_drift_banner")
+    tries = [n for n in ast.walk(_top_def("_buy_held_now")) if isinstance(n, ast.Try)
+             and _calls(n, "_cached_broker_snapshot")]
     assert len(tries) == 1
     assert len(_calls(tries[0], "_cached_broker_snapshot")) == 1
     assert _calls(_top_def("_effective_net_capital"), "_cached_broker_snapshot")
@@ -290,7 +294,7 @@ def test_synth_sig_carries_both_stamps_and_the_schema_is_22():
     body = m.group(1)
     assert 'str(_f255_nc["cash_as_of"])' in body
     assert 'str(_f255_nc["captured_at"])' in body
-    assert re.search(r"_SYNTH_SCHEMA_VER = 91\b", _APP)  # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3; 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert re.search(r"_SYNTH_SCHEMA_VER = 92\b", _APP)  # 85 -> 86 by WithheldCompositeSellUnchecked (S1); 84 -> 85 by MacroTrimRepeatsAfterLog (S3); 83 -> 84 by BreachBuildMarginSplit (S2a); 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3; 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
 def test_sizing_versions_are_14():

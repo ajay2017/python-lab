@@ -285,8 +285,9 @@ def _publish_calls():
 def test_publish_has_the_brief_built_at_param_and_stamps_it_and_the_lane_digest():
     fn = _top_def("_publish_new_position_budget")
     # GroupReReadAfterTrade C3 appended `restamp_read` (pinned in test_group_restamp_wiring.py)
-    assert [a.arg for a in fn.args.args][-2:] == ["brief_built_at", "restamp_read"]
-    assert ast.unparse(fn.args.defaults[-2]) == "None"
+    # WatchlistHeldSetIgnoresBroker A1 appended `held_now` (pinned in test_whsib_a1_wiring.py)
+    assert [a.arg for a in fn.args.args][-3:] == ["brief_built_at", "restamp_read", "held_now"]
+    assert ast.unparse(fn.args.defaults[-3]) == "None"
     stamps = {}
     for n in ast.walk(fn):
         if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Subscript)

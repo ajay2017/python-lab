@@ -355,16 +355,16 @@ def _tmap_x(captured=None, stale=False, rh=10.0):
                   "stale": stale}}
 
 
-def test_8_f323_line_is_unchanged_and_keeps_the_old_pin_substring():
-    # the "no buy or add call" clause moves to lane A's A1 (Home's Grow Today must read the held
-    # set first; until then the clause would be false on Home): B1+B2 leave the line as HEAD has it
+def test_8_f323_line_carries_the_no_buy_or_add_clause_and_keeps_the_old_pin_substring():
+    # WatchlistHeldSetIgnoresBroker A1: Home's Grow Today now reads the held set, so the line says
+    # the name gets no buy or add call (the exact sentence is pinned in test_whsib_a1_clause.py)
     (line,) = bq.unprotected_lines(_tmap_x())
     assert line == (
         "⚠️ Not protected: Robinhood showed 10 shares of X at Tue Dec 29, 11:15 AM ET that your "
-        "journal doesn't have, so no stop, deterioration or risk-off check runs on those shares. "
-        "Log the buy in 📒 Trade Journal.")
+        "journal doesn't have, so no stop, deterioration or risk-off check runs on those shares, "
+        "and X gets no buy or add call. Log the buy in 📒 Trade Journal.")
     assert "no stop, deterioration or risk-off check runs on those shares" in line
-    assert "buy or add call" not in line
+    assert "gets no buy or add call" in line
 
 
 def test_8_page_lines_exact_and_the_as_of_words():

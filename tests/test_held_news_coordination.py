@@ -233,7 +233,7 @@ def test_memo_hit_republishes_and_stamps_news_flags():
     # offline Brief, as the MISS branch does), so the Home stamp covers them on both paths.
     assert not re.search(r'k not in \("_reduce_calls", "_brief_news_flags_cache"\)', _APP)
     hit = _APP.index("Composite freshness rebuild failed")
-    seg = _APP[hit:hit + 2400]
+    seg = _APP[hit:hit + 3000]   # 2400 before WatchlistHeldSetIgnoresBroker A1 added `held_now` to the publish call
     assert "is_offline_brief(_daily_brief)" in seg
     assert 'st.session_state["_brief_news_flags_cache"] = None' in seg
 

@@ -57,7 +57,7 @@ def test_schema_version_is_78_and_keeps_this_row_as_was_76():
     # this row's is the "was 76:" link.
     line = _schema_line()
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 91  # bumped: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line

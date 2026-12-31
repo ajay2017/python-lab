@@ -138,7 +138,7 @@ def test_the_session_key_is_not_a_coordination_cache():
 
 def test_the_schema_line_is_bumped_with_the_reason_and_the_old_chain():
     line = next(ln for ln in _APP.splitlines() if ln.strip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 91  # bumped: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 89: " in line
     reason = line.split("; was 90: DisputeGraceRepeats (S2b day 2), ", 1)[1].split("; was 89: ", 1)[0]

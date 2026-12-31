@@ -72,7 +72,7 @@ def test_publish_restamps_before_postpass_and_marks_only_under_the_marker():
     defaults = dict(zip([a.arg for a in args.args][-len(args.defaults):], args.defaults))
     assert "restamp_read" in defaults
     assert isinstance(defaults["restamp_read"], ast.Name) and defaults["restamp_read"].id == "_NO_RESTAMP"
-    assert [a.arg for a in args.args][-1] == "restamp_read"
+    assert [a.arg for a in args.args][-2:] == ["restamp_read", "held_now"]   # A1 appended `held_now`
 
     restamps = _calls(fn, "group_restamp.restamp")
     postpasses = _calls(fn, "_budget_view.postpass")

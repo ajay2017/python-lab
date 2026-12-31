@@ -576,7 +576,7 @@ def test_app_schema_version_is_78_keeps_the_c2_and_c1_reasons():
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 91  # bumped: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line

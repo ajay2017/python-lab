@@ -133,7 +133,7 @@ def test_the_catalyst_line_is_still_read_for_the_row_and_returns_nothing_for_act
 def test_the_schema_is_80_with_a6_c2_first_and_the_sell_signal_reason_linked():
     line = _schema_line()
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 91  # bumped: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line

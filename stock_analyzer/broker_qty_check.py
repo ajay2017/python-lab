@@ -464,7 +464,9 @@ def unprotected(tmap) -> list[dict]:
 
 
 def unprotected_lines(tmap, fmt=None) -> list[str]:
-    """One sentence per Robinhood-only position, in `unprotected` order."""
+    """One sentence per Robinhood-only position, in `unprotected` order.
+    WatchlistHeldSetIgnoresBroker A1: the name is held for new buys (broker_held), so the line
+    says it gets no buy or add call."""
     lines: list[str] = []
     for u in unprotected(tmap):
         rh = _num(u.get("rh"))
@@ -473,8 +475,8 @@ def unprotected_lines(tmap, fmt=None) -> list[str]:
         lines.append(
             f"⚠️ Not protected: Robinhood showed {_count(rh, fmt)} {_shares_word(rh, fmt)} of "
             f"{u['ticker']} {_when(u)} that your journal doesn't have, so no stop, "
-            f"deterioration or risk-off check runs on those shares. Log the buy in "
-            f"📒 Trade Journal.")
+            f"deterioration or risk-off check runs on those shares, and {u['ticker']} gets no "
+            f"buy or add call. Log the buy in 📒 Trade Journal.")
     return lines
 
 

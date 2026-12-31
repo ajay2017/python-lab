@@ -380,7 +380,15 @@ def test_cached_broker_connection_status_is_cache_data_ttl_120():
 
 
 def test_home_applies_caveat_drift_before_the_banner_and_the_published_cache():
-    caveat = [c.lineno for c in _calls_named(_APP, "caveat_drift")]
+    # WatchlistHeldSetIgnoresBroker A1: `caveat_drift` is laid over the verdict inside
+    # `broker_held.drift_verdict`; Home takes the verdict from `_buy_held_now` (which calls
+    # `broker_held.held_state`), so the overlay is still applied before the banner and the publish
+    assert not _calls_named(_APP, "caveat_drift")
+    assert _calls_named(ast.parse((_REPO / "stock_analyzer" / "broker_held.py").read_text(encoding="utf-8")),
+                        "caveat_drift")
+    assert _calls_named(_func("_buy_held_now"), "held_state")
+    caveat = [c.lineno for c in _calls_named(_APP, "_buy_held_now")
+              if c.args and isinstance(c.args[0], ast.Name) and c.args[0].id == "_hd_trades"]
     assert len(caveat) == 1
     render = [c.lineno for c in _calls_named(_APP, "_render_broker_drift")]
     assert render, "Home calls _render_broker_drift"
