@@ -2003,6 +2003,11 @@ _GATE_FILES = {
     # disputed last close is a watch that pauses adds); a wrong call sells on a data fault or hides a
     # real breach on 🔴 Act Today.
     "stock_analyzer/stop_price_dispute.py",
+    # DisputeGraceRepeats (2026-12-31, owner A' 2026-12-30): from the second consecutive disputed close
+    # (the app recorded a straddle on the close before, in the session before), the close the stop
+    # rule checks decides (a sale built and cleared like an undisputed close breach, or no stop sale);
+    # without that record, a fresh watch. A wrong read sells on a data fault or leaves a real breach unsold.
+    "stock_analyzer/stop_dispute_repeat.py",
     # XcheckRateLimitCachedClean (2026-12-30, lane B ESDP spec v4 §1): decides whether a price
     # cross-check read counts as checked and may be cached (a rate-limited read is used this render,
     # never cached) and the line that names held names with no reading; a wrong call caches a

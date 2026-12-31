@@ -293,6 +293,7 @@ L2	stock_analyzer/stop_breach_timing.py|directive|s1|Sell all {} now: the stop b
 L2	stock_analyzer/stop_breach_timing.py|directive|s1|{}, sell all {} at {}.	1	relay
 L2	stock_analyzer/stop_breach_timing.py|email_directive|s1|Sell all {} at {} only if {} is still at or below ${} {}	1	relay
 L2	stock_analyzer/stop_breach_timing.py|email_directive|s1|Sell all {} now while {} is at or below ${} {}	1	relay
+L2	stock_analyzer/stop_dispute_repeat.py|_rec_directive|s1|{} (sources disagree: {}, stop {}); if {}'s close today is at or below {}, sell all {} at {}; if the two sources disagree on that close{}, the close the stop rule checks decides it.	1	relay
 L2	stock_analyzer/stop_price_dispute.py|card_parts|s1|No stop decision on today's price (sources disagree: {}, stop {}); if {} closes below {} today, sell all {} at {}, unless the two sources disagree on today's close, one at or below {} and one above.	1	relay
 L2	stock_analyzer/stop_price_dispute.py|card_parts|s1|No stop decision on {} (sources disagree: {}, stop {}); if {} closes below {} today, sell all {} at {}, unless the two sources disagree on today's close too, one at or below {} and one above.	1	relay
 L2	stock_analyzer/thesis_advisor.py|_format_authoring_prompt|d8|Engine read (context only — do not restate as a recommendation):	1	noise

@@ -65,6 +65,9 @@ _PROTECTED_TABLES: "frozenset[str]" = frozenset({
     # ESDP O4 F11: the daily cross-check history (ticker x ET day) is the evidence base of the
     # pre-open stop-dispute lag read (primary_pc / other_pc / measured_at); never pruned.
     "price_xcheck_history",
+    # DisputeGraceRepeats: the record of a first disputed close decides a stop sale on day 2;
+    # it must never be pruned.
+    "stop_dispute_closes",
 })
 
 

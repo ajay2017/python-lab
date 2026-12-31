@@ -388,6 +388,7 @@ MODULE_ROLES: dict[str, str] = {
     "stock_analyzer.standing_trim_settle": OWNER,
     "stock_analyzer.stop_basis_notice": RELAY,
     "stock_analyzer.stop_breach_timing": OWNER,
+    "stock_analyzer.stop_dispute_repeat": OWNER,   # DisputeGraceRepeats: decides the second disputed close (Act Today stop card)
     "stock_analyzer.stop_price_dispute": OWNER,
     "stock_analyzer.stop_proximity": OWNER,
     "stock_analyzer.structural_scanner": NO_CALL,

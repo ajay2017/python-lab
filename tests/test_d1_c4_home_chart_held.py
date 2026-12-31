@@ -259,7 +259,7 @@ def test_the_box_sits_after_the_price_held_box_and_escapes_dollars():
 
 def test_synth_schema_ver_is_87_and_names_the_new_keys_with_the_s1_reason_as_was_86():
     line = next(ln for ln in _APP.splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.startswith("    _SYNTH_SCHEMA_VER = 89  # bumped: CondClauseNotRebased (B-F), ")
+    assert line.startswith("    _SYNTH_SCHEMA_VER = 90  # bumped: DisputeGraceRepeats (S2b day 2), ")
     assert "deterioration_held_picks" in line and "deterioration_unread_picks" in line
     assert "every pick carries chart_read" in line
     assert "; was 86: WithheldCompositeSellUnchecked (S1), the Brief's sell_inputs carries composite_withheld" in line

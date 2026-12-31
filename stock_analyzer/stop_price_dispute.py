@@ -78,7 +78,8 @@ DisputeGraceRepeats)
   quiet path.
 * A live straddle on a name whose last-close cause is UNKNOWN keeps today's behaviour.
 * The journal-sell prefill words a dispute watch as an intraday dip.
-* A fault that lasts gives a fresh watch each session (owner question open).
+* A fault that lasts: from the second consecutive disputed close the close the stop rule checks
+  decides (`stop_dispute_repeat`, owner A' 2026-12-30); a first disputed close is still a watch.
 
 Pure: no streamlit, no I/O, no clock of its own (the build clock is passed in).  No function here
 raises.  Plain text only (no `$`, no `**`, no HTML).  Records hold JSON-safe values only.
@@ -98,6 +99,7 @@ from stock_analyzer.text_fmt import share_word
 from stock_analyzer.util import stop_recovery_state
 
 RECORD_KEY = "stop_dispute"          # the Act item key (and stop_watch sub-key) carrying the record
+REPEAT_KEY = "repeat"                # the day-2 sub-record stop_dispute_repeat.annotate adds (DisputeGraceRepeats)
 VIEW_STATE = "disputed"              # act_today_view `_breach_state` for a disputed card
 LIVE, PRIOR_CLOSE = "live", "prior_close"
 CARD_SELL, CARD_WATCH = "sell", "watch"
@@ -283,12 +285,14 @@ def disputed_stops(xcheck, port_df, *, now_et, margin_pct=None, label=None) -> "
 
 def memo_term(disputes) -> "tuple | None":
     """The memo-signature term: None when `disputes` is not a dict, else the sorted
-    ``(ticker, kind, card)`` triples.  Prices are left out on purpose: a price drift inside the
+    ``(ticker, kind, card)`` triples (a day-2 record adds ``(prior, outcome, recorded)``, so a
+    recorded flip rebuilds the Brief).  Prices are left out on purpose: a price drift inside the
     same dispute never rebuilds the Brief.  Never raises."""
     try:
         if not isinstance(disputes, dict):
             return None
-        return tuple(sorted((str(t), r.get("kind"), r.get("card"))
+        from stock_analyzer import stop_dispute_repeat as _sdr
+        return tuple(sorted((str(t), r.get("kind"), r.get("card")) + _sdr.memo_extra(r)
                             for t, r in disputes.items() if isinstance(r, dict)))
     except Exception:
         return None
@@ -330,6 +334,9 @@ def _valid(record) -> bool:
         return False
 
 
+is_valid = _valid                     # public alias: stop_dispute_repeat checks a base record with it
+
+
 def _pieces(record, shares_text="") -> dict:
     """The text pieces of a VALID record (the caller checks `_valid`)."""
     r = record
@@ -354,6 +361,10 @@ def card_parts(row, record, shares_text, now_et) -> "dict | None":
     try:
         if not _valid(record):
             return None
+        if isinstance(record.get(REPEAT_KEY), dict):
+            # DisputeGraceRepeats: one entry point, so no caller can bypass the day-2 rule
+            from stock_analyzer import stop_dispute_repeat as _sdr
+            return _sdr.card_parts(row, record, shares_text, now_et)
         t = stop_breach_timing.decide_for_row(row, now_et)
         p = _pieces(record, shares_text)
         if record["card"] == CARD_SELL:
@@ -402,7 +413,12 @@ def rider_text(record) -> str:
     """The sentence a dispute watch carries when it folds onto a same-name sell card; "" for an
     invalid record or a sell record (no fold: the stop card owns).  Contains "only if"."""
     try:
-        if not _valid(record) or record["card"] != CARD_WATCH:
+        if not _valid(record):
+            return ""
+        if isinstance(record.get(REPEAT_KEY), dict):
+            from stock_analyzer import stop_dispute_repeat as _sdr
+            return _sdr.rider_text(record)
+        if record["card"] != CARD_WATCH:
             return ""
         p = _pieces(record)
         tail = (f"for any shares you keep, sell at {p['OPEN']} only if {p['T']} closes below "
@@ -423,6 +439,9 @@ def banner_line(record) -> "str | None":
     try:
         if not _valid(record):
             return None
+        if isinstance(record.get(REPEAT_KEY), dict):
+            from stock_analyzer import stop_dispute_repeat as _sdr
+            return _sdr.banner_line(record)
         p = _pieces(record)
         if record["card"] == CARD_SELL:
             return (f"{p['T']}'s stop sale stands on {p['CLOSE']} while the two sources "

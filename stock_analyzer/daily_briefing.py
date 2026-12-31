@@ -5940,7 +5940,7 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
     breach = breach_recovery.breach_tickers(act)
     if not breach:
         return {}
-    # XcheckStraddleStop (S2b): no stop_disputes here: a dispute card is never demoted, so its alternates are never read (its name is in `breach` and skipped).
+    # XcheckStraddleStop (S2b): no stop_disputes here: a dispute card's name is in `breach` and skipped; a demotable day-2 sale (DisputeGraceRepeats) restores its alternates on a recovery like any breach.
     _alt_ft = fixed_trim.fork() if isinstance(fixed_trim, fixed_trim_session.Ctx) else None
     try:
         act_alt = _act_today(

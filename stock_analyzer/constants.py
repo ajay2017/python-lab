@@ -656,6 +656,10 @@ GAP_TO_STOP_ROUND_DECIMALS = 1
 # Policy value — change = investment-policy decision.
 STOP_RECOVERY_MARGIN_PCT   = 0.5
 
+# Writers whose stop_dispute_closes rows count for the day-2 read (owner A' + ESDP O2 2026-12-30):
+# the app only for now; lane B's C5 flips it to ("app", "cron") with the owner's approval.
+STOP_DISPUTE_DAY2_WRITERS  = ("app",)
+
 # Profit-lock ratchet ladder: as a position's gain grows, floor its
 # protective stop at (avg_cost × (1 + floor_pct)) so accumulated profit is
 # never fully surrendered back to the ATR stop. Each row is

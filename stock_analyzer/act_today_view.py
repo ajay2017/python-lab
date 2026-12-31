@@ -41,7 +41,8 @@ from stock_analyzer import decision_bucket
 from stock_analyzer import macro_affected
 from stock_analyzer import session_phase
 from stock_analyzer.macro_release import refresh_macro_card
-from stock_analyzer.stop_price_dispute import RECORD_KEY as STOP_DISPUTE_KEY, VIEW_STATE as DISPUTED_STATE
+from stock_analyzer.stop_price_dispute import (
+    RECORD_KEY as STOP_DISPUTE_KEY, REPEAT_KEY as STOP_DISPUTE_REPEAT_KEY, VIEW_STATE as DISPUTED_STATE)
 from stock_analyzer.util import stop_recovery_state
 
 
@@ -97,6 +98,12 @@ def _dispute_holds(record, now) -> bool:
     try:
         if not isinstance(record, dict):
             return False
+        rep = record.get(STOP_DISPUTE_REPEAT_KEY)
+        if isinstance(rep, dict) and rep.get("demotable") is True:
+            # DisputeGraceRepeats (D-1): a day-2 sale decided on the close the stop rule checks, with
+            # the live price not in dispute, is demoted on a recovery exactly like an undisputed
+            # close breach.
+            return False
         if now is None:
             return True
         ph = session_phase.phase(now)
@@ -140,7 +147,8 @@ def act_today_view(
       active    : list of items still counted as Act Today (post-demotion)
       resolved  : stop_breach items demoted because live price has recovered (a stop_breach card
                   carrying a price-dispute record, `stop_price_dispute.RECORD_KEY`, is never
-                  demoted while its build session is open or `now` is None; its `_breach_state`
+                  demoted while its build session is open or `now` is None (except a day-2 sale on the
+                  close the stop rule checks with an undisputed live price, which demotes as usual); its `_breach_state`
                   is then "disputed")
       aware     : the Monitoring / Awareness bucket (unaffected by demotion)
       n_active  : int, or None when state == "offline" (NOT checked this run

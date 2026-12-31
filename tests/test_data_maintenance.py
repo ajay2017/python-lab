@@ -63,6 +63,8 @@ def test_all_protected_tables_named_in_the_hard_constraint():
         # ESDP O4 F11: the daily cross-check history is the evidence base of the stop-dispute
         # lag read (primary_pc / other_pc / measured_at), so it is never pruned
         "price_xcheck_history",
+        # DisputeGraceRepeats: the record of a first disputed close decides a day-2 stop sale
+        "stop_dispute_closes",
     })
 
 

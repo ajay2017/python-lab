@@ -990,6 +990,6 @@ def test_render_sites_are_wired_and_compare_nothing_to_a_constant():
     assert src.count("_home_unpriced_sell_note") >= 3
     assert "_ra_unpriced_sell_note" in src
     assert 'sector_unpriced.decide(_qr_sector, _synth_unpriced, lane="analysis")' in src
-    assert "_SYNTH_SCHEMA_VER = 89" in src                # no bump here: the notes are render-time (81 = RiskAdvisorElevatedVsRoom C3)
+    assert "_SYNTH_SCHEMA_VER = 90" in src                # no bump here: the notes are render-time (81 = RiskAdvisorElevatedVsRoom C3)
     for forbidden in ("PORTFOLIO_RISK_UNMEASURED_MAX_PCT", "unpriced_share.over_cap"):
         assert forbidden not in src

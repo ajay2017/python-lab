@@ -640,6 +640,38 @@ the user acted on it):
     create policy "Allow all (service role)" on public.price_xcheck_history
         for all to service_role using (true) with check (true);
 
+    -- stop_dispute_closes (DisputeGraceRepeats, S2b day 2; owner A' 2026-12-30): the record that
+    -- lets the SECOND consecutive disputed close be decided. One row per (ticker, close_session,
+    -- writer): in the session after close_session the two price sources put that held name's last
+    -- close on either side of its stop. Written insert-if-absent by the app (writer 'app'; the
+    -- read-only viewer never writes), never updated or deleted, and listed as protected in
+    -- data_maintenance. Which writers the day-2 read counts: STOP_DISPUTE_DAY2_WRITERS in
+    -- constants.py. Until the table exists: save fails (recorded as a Supabase error) and the load
+    -- returns None, so a second disputed close reads as a fresh watch. Existing DBs:
+    -- docs/sql/stop-dispute-closes.sql (applied by the owner 2026-12-31).
+    CREATE TABLE IF NOT EXISTS public.stop_dispute_closes (
+        ticker          TEXT        NOT NULL,
+        close_session   DATE        NOT NULL,
+        seen_session    DATE        NOT NULL,
+        kind            TEXT        NOT NULL DEFAULT 'prior_close',
+        writer          TEXT        NOT NULL DEFAULT 'app',
+        stop            NUMERIC,
+        primary_close   NUMERIC,
+        history_close   NUMERIC,
+        primary_label   TEXT,
+        validator_label TEXT,
+        measured_at     TIMESTAMPTZ,
+        written_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (ticker, close_session, writer),
+        CONSTRAINT stop_dispute_closes_kind   CHECK (kind = 'prior_close'),
+        CONSTRAINT stop_dispute_closes_writer CHECK (writer IN ('app', 'cron')),
+        CONSTRAINT stop_dispute_closes_order  CHECK (seen_session > close_session)
+    );
+    ALTER TABLE public.stop_dispute_closes ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS "Allow all (service role)" ON public.stop_dispute_closes;
+    CREATE POLICY "Allow all (service role)" ON public.stop_dispute_closes
+        FOR ALL TO service_role USING (true) WITH CHECK (true);
+
     -- regime_scenario_cache: daily portfolio-level regime-aware adversarial
     -- scenario narrative (Regime-Aware Adversarial Stress Testing, Phase 1).
     -- ONE row per scan_date (ET ISO date via _today_et()) — portfolio-wide, not
@@ -5693,6 +5725,135 @@ def load_price_xcheck_history(ticker: str, before_date: str, days_back: int = 21
             .data
         )
         return rows[0] if rows else None
+    except Exception:
+        return None
+
+
+def save_stop_dispute_closes(rows: list[dict]) -> dict:
+    """Insert-if-absent prior-close straddle records (DisputeGraceRepeats, owner A' 2026-12-30).
+
+    Returns {"attempted": N, "saved": M, "error": str | None}; error is None ONLY when the upsert
+    ran without raising, and saved is len(payload) then (never len(response data): an ignored
+    duplicate returns no rows and still counts as saved).
+
+    Hard rules:
+    - is_readonly() -> {"error": "read-only"}: the viewer never writes a decision input, so a
+      viewer visit cannot enable the owner's day-2 sale.
+    - no DB -> {"error": "no database"}, never a clean None (a failed write is not "recorded").
+    - UPSERT only (on_conflict="ticker,close_session,writer", ignore_duplicates=True: first writer
+      wins). NO plain .insert(). The TypeError compat retry without ignore_duplicates is allowed
+      (as in save_gate_suppressions) and is reported as "compat: ...", which still counts as saved.
+    - writer is always 'app'. Rows missing ticker / close_session / seen_session are dropped, as are
+      rows dated on a non-trading day; a dropped row is simply not written (so not recorded).
+    - No delete or update function exists for this table.
+    - Never raises; a failure is recorded for System Trust and returned as the error string.
+    """
+    if is_readonly():
+        return {"attempted": 0, "saved": 0, "error": "read-only"}
+    if not has_db():
+        return {"attempted": 0, "saved": 0, "error": "no database"}
+    if not rows:
+        return {"attempted": 0, "saved": 0, "error": None}
+
+    def _pos(x):
+        """float if finite and strictly positive (a bool is not a price), else None."""
+        try:
+            if isinstance(x, bool) or x is None:
+                return None
+            v = float(x)
+        except (TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) and v > 0 else None
+
+    def _iso(d):
+        if d is None:
+            return None
+        return d.isoformat() if hasattr(d, "isoformat") else (str(d)[:10] or None)
+
+    def _lab(x):
+        s = str(x).strip()[:40] if x is not None else ""
+        return s or None
+
+    try:
+        from stock_analyzer.write_guards import split_non_trading_rows
+        clean: list[dict] = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            tk = str(r.get("ticker") or "").strip().upper()
+            cs, ss = _iso(r.get("close_session")), _iso(r.get("seen_session"))
+            if not tk or not cs or not ss:
+                continue
+            clean.append({
+                "ticker": tk, "close_session": cs, "seen_session": ss,
+                "kind": "prior_close", "writer": "app",
+                "stop": _pos(r.get("stop")), "primary_close": _pos(r.get("primary_close")),
+                "history_close": _pos(r.get("history_close")),
+                "primary_label": _lab(r.get("primary_label")),
+                "validator_label": _lab(r.get("validator_label")),
+                # The full aware stamp (S2b passes an ISO str): the same coercion as the cross-check
+                # history (_xcheck_stamp_iso); _iso would cut it to a date, read as midnight UTC.
+                "measured_at": _xcheck_stamp_iso(r.get("measured_at")),
+            })
+        clean, _n1 = split_non_trading_rows(clean, "close_session")
+        clean, _n2 = split_non_trading_rows(clean, "seen_session")
+        _warn_non_trading("save_stop_dispute_closes", _n1 + _n2)
+        if not clean:
+            return {"attempted": 0, "saved": 0, "error": None}
+        payload = _sanitize_for_write(clean, "save_stop_dispute_closes")
+    except Exception as exc:
+        _record_db_error(f"stop_dispute_closes_prepare: {str(exc)[:100]}")
+        return {"attempted": 0, "saved": 0, "error": str(exc)[:200]}
+
+    try:
+        _client().table("stop_dispute_closes").upsert(
+            payload, on_conflict="ticker,close_session,writer", ignore_duplicates=True,
+        ).execute()
+        return {"attempted": len(payload), "saved": len(payload), "error": None}
+    except TypeError:
+        # ignore_duplicates unsupported: retry as a plain upsert. A later straddle of the same close
+        # then rewrites the audit columns; the row's existence, all the decision reads, is unchanged.
+        try:
+            _client().table("stop_dispute_closes").upsert(
+                payload, on_conflict="ticker,close_session,writer",
+            ).execute()
+            return {"attempted": len(payload), "saved": len(payload),
+                    "error": "compat: ignore_duplicates unsupported (last-writer-wins)"}
+        except Exception as exc2:
+            _record_db_error(f"stop_dispute_closes_upsert_compat: {str(exc2)[:100]}")
+            return {"attempted": len(payload), "saved": 0, "error": str(exc2)[:200]}
+    except Exception as exc:
+        _record_db_error(f"stop_dispute_closes_upsert: {str(exc)[:100]}")
+        return {"attempted": len(payload), "saved": 0, "error": str(exc)[:200]}
+
+
+def load_stop_dispute_prior_or_none(tickers, close_session: str, seen_session: str) -> "frozenset | None":
+    """The ONE shared day-2 reader: upper-cased tickers holding a prior_close row for
+    (close_session, seen_session) written by a counted writer (`STOP_DISPUTE_DAY2_WRITERS`).
+
+    frozenset() when none (or no tickers); None when the read could not run (no DB, missing table,
+    any error). Never raises. Allowed for the read-only viewer."""
+    try:
+        tks = [str(t).strip().upper() for t in (tickers or ()) if isinstance(t, str) and t.strip()]
+        if not tks:
+            return frozenset()
+        if not has_db():
+            return None
+        from stock_analyzer.constants import STOP_DISPUTE_DAY2_WRITERS
+        data = (
+            _client()
+            .table("stop_dispute_closes")
+            .select("ticker")
+            .in_("ticker", tks)
+            .eq("close_session", close_session)
+            .eq("seen_session", seen_session)
+            .eq("kind", "prior_close")
+            .in_("writer", list(STOP_DISPUTE_DAY2_WRITERS))
+            .execute()
+            .data
+        )
+        return frozenset(str(r["ticker"]).strip().upper() for r in (data or [])
+                         if isinstance(r, dict) and isinstance(r.get("ticker"), str))
     except Exception:
         return None
 
