@@ -803,20 +803,18 @@ def _watch_card(**kw):
     return build_watchlist_recommendation("XYZ", _chart_data(92.0, **kw), entry_ctx=dict(_DET_CTX))
 
 
-def test_enter_now_watch_tier_chart_gets_warning_but_still_enters():
-    """The core warn-only guarantee for the tier a buy can carry: a candidate 8% under its 3-month
-    high and under its 50-day average (WATCH) still returns ENTER_NOW (never suppressed),
-    annotated with a non-None deterioration_warning."""
+def test_enter_now_watch_tier_chart_still_enters_and_says_so_in_its_own_reason():
+    """The core guarantee for the tier a buy can carry (D1 C6, D2): a candidate 8% under its 3-month
+    high and under its 50-day average (WATCH) still returns ENTER_NOW (never suppressed). The
+    📉 caption is retired (`deterioration_warning` is None); the chart fact is ONE clause inside the
+    buy's own summary, and the "Execute the plan" lens is off."""
     rec = _watch_card()
     assert rec["action"] == "ENTER_NOW"
-    assert rec["deterioration_warning"] is not None
-    assert "XYZ" in rec["deterioration_warning"]
-    assert "own recent price action" in rec["deterioration_warning"]
-    assert "early technical weakness" in rec["deterioration_warning"]
-    # No markdown/math-mode leakage — plain text safe for both st.caption()
-    # and an escaped HTML email context.
-    assert "**" not in rec["deterioration_warning"]
-    assert "$" not in rec["deterioration_warning"]
+    assert rec["deterioration_warning"] is None and "deterioration_chart_only" not in rec
+    assert "its own chart is 8.0% below its 3-month high" in rec["summary"]
+    assert rec["institutional_lens"] == ""
+    # No markdown/math-mode leakage in the new clause.
+    assert "**" not in rec["summary"] and "$" not in rec["summary"]
 
 
 def test_an_exit_tier_chart_is_held_never_a_buy_with_a_caption():
@@ -907,12 +905,13 @@ def test_hard_breach_downgraded_near_entry_never_carries_a_deterioration_warning
     assert rec.get("deterioration_warning") is None
 
 
-def test_deterioration_warning_uses_enter_now_verdict_phrase():
-    """Watchlist's caption must describe its own verdict ('ENTER NOW'), not
-    Grow Today's ('a buy') — the two surfaces share the helper, not the wording."""
+def test_watch_summary_has_one_voice_no_rates_it_second_voice():
+    """D1 C6: the old caption said "the composite still rates it ENTER NOW" beside the call. The
+    clause sits INSIDE the buy's reason, so no second voice anywhere on the card."""
     rec = _watch_card()
-    assert rec["deterioration_warning"] is not None
-    assert "rates it ENTER NOW" in rec["deterioration_warning"]
+    for k in ("title", "summary", "detail"):
+        assert "rates it" not in rec[k] and "WITH CAUTION" not in rec[k]
+    assert rec["summary"].endswith("): open the position today.")
 
 
 # ─── C3: rr_target_note carries the bundle's targets["base_note"] ───────────

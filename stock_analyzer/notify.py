@@ -27,7 +27,6 @@ from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.sizing_path import room_note as _room_note
-from stock_analyzer.trade_economics import entry_tier
 from stock_analyzer.text_fmt import share_word
 
 _RESEND_ENDPOINT = "https://api.resend.com/emails"
@@ -57,6 +56,10 @@ def _fmt_built_at(built_at) -> str:
 
 
 _NOTE_STYLE = 'style="color:#94a3b8;font-size:11px;margin-top:3px"'
+# D1 C6 (2026-12-31): the retired 📉 chart-caption line of the two 📋 email cards. It renders as
+# the same empty line it always printed on a clean card, so clean cards stay byte-identical to
+# the held-list goldens; the chart fact now rides inside a buy's own summary (D2).
+_RETIRED_CAPTION_SLOT = ""
 
 
 def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) -> str:
@@ -1885,12 +1888,12 @@ def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time,
                             pointer: "str | None" = None, extras: bool = True) -> str:
     """The Watchlist card of a name that is not a sized buy (EmailUnsizedReadyOpenNow): a header that
     states the decision, the one decision line, the Grow Today pointer and an allowlist (R:R and its
-    target note, "Not checked", the wash note, the chart-only deterioration caption). Everything
-    else the buy card prints (the advisor summary, order line, risk, economics, capital basis, News
-    checked, the deferral line, the deterioration warning) is a buy's and never prints here.
+    target note, "Not checked", the wash note). Everything else the buy card prints (the advisor
+    summary, order line, risk, economics, capital basis, News checked, the deferral line) is a buy's
+    and never prints here. No chart caption prints on a card that is not a buy (D1 C6, D2).
     D1 C5: `pointer` (None = the Grow Today pointer, as before) words the line under the decision; with
     `extras` False (a held row) the allowlist above is dropped too: no R:R, target note, "Not checked",
-    wash note or chart caption."""
+    wash note."""
     ticker = _html.escape(str(e.get("ticker") or ""))
     score = e.get("score")
     accent = _NON_BUY_ACCENT.get(call["tone"], "#9ca3af")
@@ -1908,8 +1911,6 @@ def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time,
     unch_txt = "; ".join(
         str(u.get("why")) for u in ([] if _unch is None else _unch)
         if isinstance(u, dict) and u.get("why"))
-    _chart = e.get("deterioration_chart_only") if extras else None
-    chart = _chart if isinstance(_chart, str) and _chart.strip() else ""
     _pointer = morning_email._GROW_STATES_CALL if pointer is None else str(pointer)
     _new_tag_html = (
         '<span style="color:#38bdf8;font-weight:700">&nbsp;·&nbsp;'
@@ -1927,7 +1928,7 @@ def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time,
           {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
           {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
           {_wash_note_html(wash_notes, e.get("ticker") if extras else None)}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(chart)}</div>' if chart else ''}
+          {_RETIRED_CAPTION_SLOT}
         </div>"""
 
 
@@ -1951,7 +1952,7 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
     EmailUnsizedReadyOpenNow (owner 2026-12-29): the card is a buy ONLY when `watchlist_card_call.decide`
     finds an order line. Any other card is "NOT A BUY AT {slot_time}" (amber; "NOT A BUY TODAY" with no
     clock) or "NO DECISION" (grey), with ONE decision line (🏠 Home's own text for the same sizing), the
-    pointer to 🏠 Grow Today and only R:R, "Not checked", the wash note and the chart-only caption: never
+    pointer to 🏠 Grow Today and only R:R, "Not checked" and the wash note: never
     the advisor summary ("open the position today"), the order, risk / economics, News checked or the
     deferral line (`_watchlist_non_buy_html`). `slot_time` is the run's ET clock ("9:45 AM",
     `budget_room.clock_et`); render-only, the decision itself reads no clock.
@@ -1963,7 +1964,6 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
     score   = e.get("score")
     rr      = e.get("rr")
     summary = _email_md_inline(str(e.get("summary") or ""))
-    det_warning = e.get("deterioration_warning")
     _unch = e.get("entry_unchecked")
     unch_txt = "; ".join(
         str(u.get("why")) for u in ([] if _unch is None else _unch)
@@ -1974,16 +1974,11 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
         if isinstance(p, dict) and p.get("check") == "news" and p.get("detail"))
     held_y  = e.get("held_yesterday")   # D5: "macro event" / "market risk-off"
 
-    # (a) Two-tier header — a deterioration-flagged name previously got
-    # the IDENTICAL green header as a clean one, with the warning buried
-    # 3 lines down. entry_tier is the email's single source of truth here;
-    # app.py tests the same `deterioration_warning` field directly.
-    tier = entry_tier(det_warning)
-    accent = "#f59e0b" if tier == "caution" else "#22c55e"
-    header_label = (
-        "⚠️ READY TO ENTER &nbsp;·&nbsp; WITH CAUTION" if tier == "caution"
-        else "✅ READY TO ENTER"
-    )
+    # (a) A buy is always "READY TO ENTER" (green). A deterioration-flagged name used to get an
+    # amber caution header and a separate caption line; D1 C6 (D2) retired both: the own-chart
+    # WATCH clause now rides inside the buy's own summary below, so the card has one voice.
+    accent = "#22c55e"
+    header_label = "✅ READY TO ENTER"
 
     # The buy's price is `pick_order`'s one line (both band bounds, the stop, the date), from the
     # entry's own sizing; the card-level `entry_lo` / `entry_hi` / `stop` are never printed as an
@@ -2119,7 +2114,7 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{econ_str}</div>' if econ_str else ''}
           {sizing_html}{_wash_note_html(wash_notes, e.get("ticker"))}
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{summary}</div>' if summary else ''}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(str(det_warning))}</div>' if det_warning else ''}
+          {_RETIRED_CAPTION_SLOT}
           {f'<div style="color:#78716c;font-size:11px;margin-top:4px">News checked: {_html.escape(pass_txt)}</div>' if pass_txt else ''}
           {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
           {f'<div style="color:#fcd34d;font-size:12px;margin-top:4px">(deferred yesterday — {_html.escape(str(held_y))})</div>' if held_y else ''}
@@ -2180,9 +2175,8 @@ def render_watchlist_entries_email(
                          win-rate arithmetic. Deliberately NOT a forecast —
                          see trade_economics.py's own docstring for why this
                          project refuses a fabricated "confidence" number.
-    A deterioration-flagged entry (entry_tier == "caution") gets a visibly
-    different amber header instead of the identical green banner a clean
-    entry gets — previously buried 3 lines down as a footnote."""
+    A buy is always headed "READY TO ENTER" (green); an own-chart WATCH clause (D1 C6, D2) rides
+    inside the card's summary, with no separate caption and no amber header."""
     n = len(entries)
     tickers = ", ".join(
         dict.fromkeys(str(e.get("ticker") or "") for e in entries if e.get("ticker"))

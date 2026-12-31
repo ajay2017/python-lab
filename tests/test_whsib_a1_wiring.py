@@ -169,7 +169,7 @@ def test_4_the_synth_schema_version_is_bumped_for_a1():
                 and "bumped:" in ln)
     ver = int(line.split("=")[1].split("#")[0])
     assert ver >= 92
-    assert f"bumped: {SCHEMA_LINE_KEY}" in line
+    assert f"; was 92: {SCHEMA_LINE_KEY}" in line   # 92 -> 93 by D1 C6 (D2): A1's reason is now the "was 92:" link
 
 
 # ── 5. A-b: Home's ETF resolver ──────────────────────────────────────────────

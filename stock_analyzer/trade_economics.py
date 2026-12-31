@@ -133,15 +133,3 @@ def trade_economics(price, stop, rr) -> dict:
         "target": target,
         "breakeven_pct": None if be is None else be * 100.0,
     }
-
-
-def entry_tier(deterioration_warning) -> str:
-    """"caution" when `deterioration_warning` is a non-empty string, else
-    "clean".
-
-    A deterioration-flagged watchlist name (a broken chart) previously got
-    the identical green "READY TO ENTER" header as a clean one, with the
-    warning buried a few lines down — this drives a visibly distinct header
-    instead. See notify.render_watchlist_entries_email.
-    """
-    return "caution" if isinstance(deterioration_warning, str) and deterioration_warning != "" else "clean"

@@ -766,9 +766,9 @@ def test_render_watchlist_entries_email_no_disclosure_when_not_degraded():
     assert "Portfolio-beta fit check unavailable" not in html
 
 
-def test_render_watchlist_entries_email_shows_deterioration_warning_when_present():
-    """2026-09-16 ENVA follow-on — the email carries the same warn-only
-    disclosure the app page shows, escaped for the raw-HTML email context."""
+def test_render_watchlist_entries_email_never_prints_a_legacy_deterioration_warning():
+    """D1 C6 (D2): the 2026-09-16 caption is retired. An old card shape that still carries a
+    `deterioration_warning` string prints neither it nor an amber header; the buy is READY TO ENTER."""
     from stock_analyzer.notify import render_watchlist_entries_email
     card = _buy_card("NVDA")
     card["deterioration_warning"] = (
@@ -780,8 +780,10 @@ def test_render_watchlist_entries_email_shows_deterioration_warning_when_present
         "doesn't change this recommendation."
     )
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "broken trend / deep" in html
-    assert "down 22.0%" in html
+    assert "broken trend / deep" not in html and "down 22.0%" not in html
+    assert "the composite still rates it" not in html and "Awareness only" not in html
+    assert "✅ READY TO ENTER" in html and "#22c55e" in html
+    assert "WITH CAUTION" not in html and "#f59e0b" not in html
 
 
 def test_render_watchlist_entries_email_no_deterioration_warning_when_absent():
@@ -792,24 +794,26 @@ def test_render_watchlist_entries_email_no_deterioration_warning_when_absent():
     assert "own recent price action" not in html
 
 
-def test_render_watchlist_entries_email_escapes_deterioration_warning_metacharacters():
+def test_render_watchlist_entries_email_escapes_the_summary_clause():
+    """The own-chart clause rides in the buy's summary (D1 C6): escaped like the rest of it."""
     from stock_analyzer.notify import render_watchlist_entries_email
     card = _buy_card("NVDA")
-    card["deterioration_warning"] = "<script>alert(1)</script>"
+    card["summary"] = "Score 70/100. Every entry check passes (its own chart is <script>alert(1)</script>): go."
+    card["deterioration_warning"] = "<script>alert(2)</script>"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "<script>alert(1)</script>" not in html
-    assert "&lt;script&gt;" in html
+    assert "<script>" not in html
+    assert "its own chart is &lt;script&gt;alert(1)&lt;/script&gt;" in html
 
 
-# ── two-tier header (2026-09-22) ─────────────────────────────────────────────
+# ── one header (D1 C6 retired the 2026-09-22 two-tier header) ───────────────
 
-def test_render_watchlist_entries_email_caution_tier_gets_amber_header_and_text():
+def test_render_watchlist_entries_email_a_caution_string_no_longer_makes_an_amber_header():
     from stock_analyzer.notify import render_watchlist_entries_email
     card = _buy_card("NVDA")
     card["deterioration_warning"] = "chart looks broken"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "#f59e0b" in html
-    assert "WITH CAUTION" in html
+    assert "#f59e0b" not in html and "chart looks broken" not in html
+    assert "WITH CAUTION" not in html and "✅ READY TO ENTER" in html
 
 
 def test_render_watchlist_entries_email_clean_tier_gets_green_header_no_caution_text():

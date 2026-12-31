@@ -8,8 +8,8 @@ usually where the drop falls under the floor, sometimes the 50-day average if th
 
 Both averages and the high are read from COMPLETED daily bars only (`held_stop.completed_bars`:
 bars dated before `as_of`, so today's partial bar never enters), against the price passed in.
-`entry_result` is what `entry_eligibility.check_deterioration` will return in C2 (C1 builds this
-module only; nothing imports it yet). Never import `entry_eligibility`, `entry_rr_hold`,
+`entry_result` is what `entry_eligibility.check_deterioration` returns. `watch_line` (D1 C6, owner D2)
+is the one clause a buy carries when the read is a WATCH clear. Never import `entry_eligibility`, `entry_rr_hold`,
 `budget_view` or `watchlist_advisor` here (an import cycle; the `entry_stretch` rule).
 
 Pure, no I/O, no clock, never raises: anything that can't be measured reads "unread", and
@@ -54,6 +54,8 @@ _CLEARS_AVERAGE = ("the price is at or above about {p:.2f}{pct}, its {ma}-day av
 _CLEARS_UNREAD = ("its daily price history and price can be read — re-checked every time "
                   "you open this page")
 _BANNER_TITLE = "Not a buy today — its own chart reads EXIT"
+_WATCH = ("its own chart is {dd:.1f}% below its 3-month high and under its {ma}-day average, "
+          "short of the EXIT line that would hold it")
 _YOUNG_DETAIL = ("fewer than {ma} completed sessions, so the {ma}-day own-chart check "
                  "doesn't apply")
 _UNREAD_REASON = "its own chart couldn't be read ({why})"
@@ -250,22 +252,30 @@ def clear_price(stats, price) -> float | None:
         return None
 
 
-def candidate_flag(stats, price) -> dict | None:
-    """The payload `exit_advisor.candidate_deterioration_caption` renders for a NOT-yet-owned name,
-    read from THIS module's decision, so a buy card's chart line and the hold are ONE read (D1 R4).
-
-    ``{"tier", "dd_from_peak_pct", "trend_ma"}`` when `decide(stats, price)` is a hold or a clear
-    whose tier is EXIT or WATCH; None for no signal, a young listing, anything unread, or a price
-    that can't be read: the caller shows nothing, never an all-clear. TRIM never appears (no
-    benchmark). Never raises."""
+def watch_line(decision, ticker=None) -> str | None:
+    """The D2 clause for a buy whose own chart reads WATCH (D1 C6): plain lower-case text with no
+    full stop, folded into the buy's own reason by the caller (escape it at the sink). Returned only
+    when the hold is live (`ENTRY_DETERIORATION_HOLD_TIER` is "EXIT"), the decision is a `clear`
+    whose tier is WATCH, the drop is finite and the price is finite, positive and under a finite,
+    positive 50-day average (the clause says so, so it checks that itself). None for a hold, unread,
+    young, a tier of None, a retired hold (no line "would hold it") or anything that is not a
+    decision dict; never raises. It prints no number for the EXIT line: the line moves with the
+    price (ATR%), and with the ATR unknown it is only known to be at least the base floor.
+    `ticker` is accepted and unused (the `hold_text` symmetry): the card names the ticker."""
     try:
-        d = decide(stats, price)
-        if d["state"] not in ("hold", "clear") or d["tier"] not in (EXIT, WATCH):
+        if constants.ENTRY_DETERIORATION_HOLD_TIER != EXIT:
             return None
-        dd = _fin(d["dd_pct"])
-        if dd is None:
+        if not isinstance(decision, dict):
             return None
-        return {"tier": d["tier"], "dd_from_peak_pct": round(dd, 1), "trend_ma": _MA}
+        if decision.get("state") != "clear" or decision.get("tier") != WATCH:
+            return None
+        dd = _fin(decision.get("dd_pct"))
+        px, sma = _pos(decision.get("price")), _pos(decision.get("sma"))
+        if dd is None or px is None or sma is None or not px < sma:
+            return None
+        # floored to the tenth, so the drop never prints equal to a line it is under (11.96 under a
+        # 12.0 line reads 11.9, not 12.0; a WATCH drop is at least 6.0, so the floor stays positive)
+        return _WATCH.format(dd=math.floor(round(dd * 10, 6)) / 10, ma=_MA)
     except Exception:
         return None
 
@@ -399,7 +409,11 @@ def result_from(stats, price, asset_type=None) -> dict | None:
                 dd_txt = f"{math.floor(round(d['dd_pct'] * 100, 6)) / 100:.2f}"
                 ft = f"{math.ceil(round(floor * 100, 6)) / 100:.2f}"
             detail = _PASSED_UNDER.format(dd=dd_txt, floor=ft)
-        return {"kind": "passed", "check": CHECK_HOLD, "detail": detail}
+        note = {"kind": "passed", "check": CHECK_HOLD, "detail": detail}
+        w = watch_line(d)
+        if w is not None:
+            note["watch"] = w                    # D2: the buy's own reason carries it (D1 C6)
+        return note
     except Exception:
         return _unread_hold("error")
 
@@ -415,7 +429,8 @@ def entry_result(bundle, as_of) -> dict | None:
       `gate_threshold` (the EXIT floor), `clear_price`, the `hold_text` fields and `asset`
       ("etf" / "stock"); `gate_id` is None here (the caller fills it, the G-40 pattern); a
       fund's hold carries ``same_check`` None, the `entry_stretch` precedent;
-    * otherwise a ``passed`` note stating the measured fact."""
+    * otherwise a ``passed`` note stating the measured fact (plus ``watch``, the `watch_line`
+      clause, when the read is a WATCH clear)."""
     try:
         if constants.ENTRY_DETERIORATION_HOLD_TIER is None or as_of is None:
             return None

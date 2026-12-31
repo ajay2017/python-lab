@@ -16,7 +16,7 @@ import pytest
 from stock_analyzer import budget_view as bv
 from stock_analyzer import coord_freshness
 from stock_analyzer import entry_eligibility as ee
-from stock_analyzer import exit_advisor, watchlist_advisor
+from stock_analyzer import watchlist_advisor
 from stock_analyzer.constants import MARKET_TONE_BEAR_PCT
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
 
@@ -143,13 +143,13 @@ def test_held_card_carries_soft_portfolio_caution():
     assert held["portfolio_caution"] == legacy["portfolio_caution"]
 
 
-def test_held_card_carries_deterioration_warning(monkeypatch):
-    monkeypatch.setattr(exit_advisor, "candidate_deterioration_caption",
-                        lambda *a, **k: "WARN-TEXT")
+def test_no_card_carries_a_chart_caption():
+    # D1 C6 (D2): the 📉 caption is retired on every card (the key stays, always None)
     held = _rec(ctx=_ctx(tone_state=BEAR))
     ready = _rec()
-    assert held["deterioration_warning"] == "WARN-TEXT"
-    assert ready["deterioration_warning"] == "WARN-TEXT"
+    assert held["action"] == "ENTRY_HELD" and ready["action"] == "ENTER_NOW"
+    assert held["deterioration_warning"] is None
+    assert ready["deterioration_warning"] is None
 
 
 # ═════════════════════════ per-run / per-ticker context ════════════════════════
@@ -703,20 +703,21 @@ def test_held_footer_budget_claim_only_when_the_allocation_record_was_read():
     assert ee.held_budget_footer(None, None) == "No size and no trade button while held."
 
 
-def test_held_card_deterioration_caption_is_not_worded_as_enter_now(monkeypatch):
-    # D1 C2 (R4): the Watchlist caption comes from `own_chart_hold.candidate_flag` (the same read as the
-    # G-42 hold), no longer from `exit_advisor.candidate_deterioration_flag`; a WATCH-tier line (the
-    # tier that can sit beside a buy) keeps this test's intent: held vs Ready wording.
-    flag = {"tier": "WATCH", "dd_from_peak_pct": 7.0, "trend_ma": 50}
-    from stock_analyzer import own_chart_hold
-    monkeypatch.setattr(own_chart_hold, "candidate_flag", lambda *a, **k: flag)
-    held = _rec(ctx=_ctx(tone_state=BEAR))
-    ready = _rec()
+def test_held_card_with_a_watch_chart_carries_no_chart_fact():
+    # D1 C6 (D2): the chart fact rides only inside a BUY's own reason. A held card (here: the market
+    # tone holds it) over the same WATCH-tier chart prints none, and no "rates it" second voice.
+    from tests.test_watchlist_advisor import _DET_CTX, _chart_data
+    held = build_watchlist_recommendation(
+        "XYZ", _chart_data(92.0), entry_ctx={**_DET_CTX, "tone_state": BEAR})
+    ready = build_watchlist_recommendation("XYZ", _chart_data(92.0), entry_ctx=dict(_DET_CTX))
     assert held["action"] == "ENTRY_HELD" and ready["action"] == "ENTER_NOW"
-    assert "rates it ENTER NOW" in (ready["deterioration_warning"] or "")   # firing control
-    assert held["deterioration_warning"]
-    assert "ENTER NOW" not in held["deterioration_warning"]
-    assert "ready on its own numbers" in held["deterioration_warning"]
+    assert "its own chart is" in ready["summary"]                          # firing control
+    assert held["deterioration_warning"] is None and ready["deterioration_warning"] is None
+    for k in ("title", "summary", "detail", "hold_reason", "clears_when", "institutional_lens"):
+        v = str(held.get(k) or "")
+        assert "own chart is" not in v and "rates it" not in v and "📉" not in v, k
+    for v in list(held["conditions_met"]) + list(held["conditions_missing"]):
+        assert "own chart is" not in v and "rates it" not in v and "📉" not in v
 
 
 # C4c-0: the run context moved into `_watchlist_card_inputs` (render-free, one reader for the page and Home's lane)

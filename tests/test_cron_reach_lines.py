@@ -248,17 +248,6 @@ def test_render_each_line_alone():
     assert crl.MOVERS_LINE in h2 and _h.escape(_REACH) not in h2
 
 
-# ── exit_advisor: the deterioration caption ends on the decision, no disclaimer ──
-
-def test_candidate_caption_ends_on_the_verdict_and_has_no_disclaimer():
-    from stock_analyzer import exit_advisor as ea
-    flag = {"tier": ea.TRIM, "dd_from_peak_pct": 17.6, "trend_ma": 50}
-    for phrase in ("a buy", "ENTER NOW"):
-        cap = ea.candidate_deterioration_caption(flag, "XYZ", verdict_phrase=phrase)
-        assert cap.endswith(f"the composite still rates it {phrase}.")
-        assert "Awareness only" not in cap and "eyes open" not in cap
-
-
 # ── universe_tickers: the payload's keys are bucket labels, not tickers ──────
 
 def test_universe_tickers_flattens_the_payload_values_not_the_bucket_labels():

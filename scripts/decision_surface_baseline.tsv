@@ -320,7 +320,6 @@ L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|**Keep
 L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|**Wait for the earnings report.	1	WatchlistAdviceSiblings
 L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|The patience to wait for the right price is what separates disciplined investors from those who are always buying tops and selling bottoms.	1	WatchlistAdviceSiblings
 L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|h8|Wait for post-earnings price action to establish new entry zone	1	WatchlistAdviceSiblings
-L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|ENTER NOW	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
 L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|Rather than issue a Remove or Enter Now call off a fabricated neutral score, the app is holding the verdict.	3	noise
 L2	stock_analyzer/watchlist_advisor.py|_build_watchlist_recommendation|w3|Score below the {} Buy threshold — a Watchlist Enter Now after earnings still needs it	1	WatchlistEtfNoCall,XcheckClearsWordingSplit
 L2	stock_analyzer/watchlist_card_call.py|<module>|w2|Not a buy today	1	relay

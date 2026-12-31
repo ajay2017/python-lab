@@ -1860,6 +1860,14 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         except Exception:
             return own_chart_hold._unread_hold("error")
 
+    def _chart_watch(_p: dict):
+        """The D2 clause for a candidate the own-chart gate would pass (D1 C6): the `watch` of
+        `_chart_result`'s passed note, else None (not wired / a trend-held day, a hold, young,
+        unread, retired). It is the same decision `_chart_gate` makes. Never raises."""
+        _res = _chart_result(_p)
+        w = _res.get("watch") if isinstance(_res, dict) and _res.get("kind") == "passed" else None
+        return w if isinstance(w, str) and w else None
+
     def _chart_holds(_p: dict) -> bool:
         """The same decision as `_chart_gate`, recorded nowhere (the price prefetch skips a name
         the slot fill will hold, so a refill costs no extra per-name read)."""
@@ -2491,21 +2499,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 if price > 0 and portfolio_value > 0 else {}
             )
 
-            # Pre-purchase deterioration warning (2026-09-11 ON incident
-            # follow-up) — warn-only, never suppresses or reorders the pick.
-            # Describes the CANDIDATE STOCK's own chart, not a position (the
-            # user doesn't own it yet), so this is a genuinely different,
-            # correct use of the ~3-month fallback window than the age_days=0
-            # bug fixed in exit_advisor._peak_window_bars above (a candidate
-            # has no entry date at all, vs. that fix's known-age-zero case).
             # D1 C3 (R4): the ONE own-chart read (completed bars, no benchmark) every surface shares:
-            # it is the chart line below AND what `_chart_gate` decides on, so a buy card never
-            # carries an EXIT line beside a pick. Always read, whatever the trend state.
+            # it is what `_chart_gate` decides on and what the buy's `chart_watch` clause (D1 C6, D2)
+            # is read from, so a buy card never carries an EXIT line beside a pick. Always read,
+            # whatever the trend state. The old 📉 `deterioration_warning` caption is retired.
             _chart_read = own_chart_hold.stats_json(own_chart_hold.read(_comp_data.get("df"), today))
-            _cand_det = own_chart_hold.candidate_flag(_chart_read, price)
-            _cand_det_warning = exit_advisor.candidate_deterioration_caption(
-                _cand_det, ticker, verdict_phrase="a buy",
-            )
 
             _g32_pick_src[ticker.upper()] = (_comp_data, price, _pick_stop)
             pick = {
@@ -2529,9 +2527,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "atr":             _pick_atr if _pick_atr > 0 else None,
                 "xref":            xref,
                 "divergence":      _divergence,
-                "deterioration_warning": _cand_det_warning,
+                "chart_watch":     None,    # set below, once the dict exists (D1 C6)
                 "chart_read":      _chart_read,
             }
+            pick["chart_watch"] = _chart_watch(pick)
             if is_mover:
                 _mover_picks.append(pick)
             elif xref["verdict"] == "confirmed":
@@ -2931,10 +2930,6 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             )
             # D1 C3 (R4): the same one read as the stock lane (see `_chart_read` above).
             _etf_chart_read = own_chart_hold.stats_json(own_chart_hold.read(_ebundle.get("df"), today))
-            _etf_det = own_chart_hold.candidate_flag(_etf_chart_read, _etf_price)
-            _etf_det_warning = exit_advisor.candidate_deterioration_caption(
-                _etf_det, _et, verdict_phrase="a buy",
-            )
             _g32_pick_src.setdefault(str(_et).upper(), (_ebundle, _etf_price, _etf_stop))
             _etf_label = str(_etf_rec.get("label", ""))
             # Derived, not hardcoded -- etf_newpick_eligible's own bar is
@@ -2944,7 +2939,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             # just above) prevents silent drift if either threshold ever
             # moves independently of the other.
             _etf_conviction = "high" if _f(_etf_total, 0) >= COMPOSITE_HIGH_CONVICTION else "moderate"
-            _etf_eligible.append({
+            _etf_pick = {
                 "ticker":               _et,
                 # No independent momentum/scanner score exists for a
                 # registry-sourced ETF candidate -- None (not 0.0) so a
@@ -2971,7 +2966,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "atr":                  _etf_atr if _etf_atr > 0 else None,   # beta-gate C4: logged only
                 "xref":                 _etf_xref,
                 "divergence":           None,   # momentum/composite divergence concept doesn't apply here
-                "deterioration_warning": _etf_det_warning,
+                "chart_watch":          None,   # set below, once the dict exists (D1 C6)
                 "chart_read":           _etf_chart_read,
                 "asset_type":           asset_type.ASSET_TYPE_ETF,
                 "etf_group":            _ec.get("group"),
@@ -2984,7 +2979,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 # land inside a profile band and imply a match that has no
                 # actual conceptual basis.
                 "personalized_match": score_candidate_match(None, None, UNCLASSIFIED_SECTOR, winner_profile),
-            })
+            }
+            _etf_pick["chart_watch"] = _chart_watch(_etf_pick)
+            _etf_eligible.append(_etf_pick)
 
         # Deterministic tie-break — highest composite first, ticker
         # alphabetical on exact ties (VOO/IVV routinely score identically).

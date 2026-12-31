@@ -141,7 +141,7 @@ def test_t10_a_non_buy_prints_exactly_one_decision_line_and_nothing_else_of_the_
         assert bad not in h, (cid, bad)
 
 
-def test_t10_the_allowlist_survives_and_the_warning_never_does():
+def test_t10_the_allowlist_survives_and_no_chart_caption_ever_does():
     e, b = _grid_entry("leverage_held_limit")
     e["deterioration_chart_only"] = _CHART
     e["rr_target_note"] = "Base target"
@@ -149,15 +149,15 @@ def test_t10_the_allowlist_survives_and_the_warning_never_does():
     assert "R:R 2.5:1" in h and "Base target" in h
     assert "Not checked: News feed was down" in h
     assert _html.escape(WASH["WLB"]) in h
-    assert _CHART in h
+    assert _CHART not in h                      # D1 C6 (D2): no chart caption on a card that is not a buy
     assert _DET not in h and "Caution &lt;x&gt;" not in h
-    # order: header, the decision line, the pointer, R:R, Not checked, wash, chart-only caption
+    # order: header, the decision line, the pointer, R:R, Not checked, wash
     pos = [h.index(x) for x in ("NOT A BUY", "📐", "Grow Today states", "R:R 2.5:1",
-                                "Not checked", "Wash sale", _CHART)]
+                                "Not checked", "Wash sale")]
     assert pos == sorted(pos)
 
 
-def test_t10_a_chart_only_caption_that_is_not_a_string_prints_nothing():
+def test_t10_a_legacy_chart_only_caption_that_is_not_a_string_prints_nothing():
     e, b = _grid_entry("leverage_held_limit")
     e["deterioration_chart_only"] = {"x": 1}
     assert "{" not in notify._watchlist_card_html(e, b, None, slot_time="9:45 AM")

@@ -341,20 +341,23 @@ def test_r4_as_of_none_never_falls_back_to_the_old_reader():
                                                 entry_ctx=ctx)
         assert rec["action"] == "ENTER_NOW"
         assert rec["deterioration_warning"] is None and "deterioration_chart_only" not in rec
+        assert "own chart" not in rec["summary"]                  # no as_of: no clause either
 
 
-def test_r4_a_watch_tier_chart_on_a_buy_keeps_its_caption_from_the_new_read():
+def test_r4_a_watch_tier_chart_on_a_buy_carries_the_clause_from_the_new_read():
+    # D1 C6 (D2): the caption is retired; the clause is folded into the buy's own reason
     c = _card(_data(price=92.0))                       # 8% under the high: WATCH, not held
     assert c["action"] == "ENTER_NOW"
-    assert "early technical weakness" in c["deterioration_warning"]
-    assert "rates it ENTER NOW" in c["deterioration_warning"]
-    assert "down 8.0%" in c["deterioration_chart_only"]
+    assert c["deterioration_warning"] is None and "deterioration_chart_only" not in c
+    assert ("Every entry check passes (its own chart is 8.0% below its 3-month high and under its "
+            "50-day average, short of the EXIT line that would hold it): open the position today."
+            ) in c["summary"]
+    assert c["institutional_lens"] == ""
 
 
 def test_r4_no_enter_now_card_ever_carries_an_exit_tier_line():
-    """Blocking: the hold and the caption are ONE read. A grid of prices across the line, over a
-    frame whose TODAY partial bar (dated as_of) would flip the old reader."""
-    exit_phrase = xa._CANDIDATE_TIER_PHRASE[xa.EXIT]
+    """Blocking: the hold and the buy's chart clause are ONE read. A grid of prices across the line,
+    over a frame whose TODAY partial bar (dated as_of) would flip the old reader."""
     base = [100.0] * 70
     flip = _frame(base + [60.0], end=AS_OF.isoformat())        # a partial bar dated as_of, Close 60
     saw_buy = saw_held = False
@@ -367,8 +370,10 @@ def test_r4_no_enter_now_card_ever_carries_an_exit_tier_line():
             c = _card(d)
             if c["action"] == "ENTER_NOW":
                 saw_buy = True
-                for k in ("deterioration_warning", "deterioration_chart_only"):
-                    assert exit_phrase not in (c.get(k) or ""), (price, k)
+                d_ = och.decide(och.read(closes_df, AS_OF), price)
+                assert d_["state"] == "clear", price                 # never a buy at an EXIT price
+                assert "reads EXIT" not in c["summary"], price
+                assert c["deterioration_warning"] is None and "deterioration_chart_only" not in c
             if c["action"] == "ENTRY_HELD" and c["hold_kind"] == "deterioration":
                 saw_held = True
     assert saw_buy and saw_held
@@ -384,19 +389,17 @@ def test_r4_exit_advisor_tier_classifier_and_assess_holding_are_untouched():
              rel_strength=-5.0, price=91.0, avg_cost=91.0, dollar_pnl=0.0, age_days=30) == xa.TRIM
     assert t(dd_from_peak_pct=7.0, atr_pct=1.0, trend_broken_now=True, below_ma_count=1,
              rel_strength=0.0, price=93.0, avg_cost=93.0, dollar_pnl=0.0, age_days=30) == xa.WATCH
-    assert xa._CANDIDATE_TIER_PHRASE == {xa.WATCH: "early technical weakness",
-                                         xa.TRIM: "a weakening trend",
-                                         xa.EXIT: "a broken trend / deep drawdown"}
+    assert not hasattr(xa, "_CANDIDATE_TIER_PHRASE")           # the candidate caption is gone (D1 C6)
 
 
-def test_candidate_flag_is_exit_or_watch_only_and_none_when_unread():
+def test_watch_line_is_a_watch_clear_only_and_none_when_unread():
     s = och.read(_frame([100.0] * 70), AS_OF)
-    assert och.candidate_flag(s, 92.0)["tier"] == xa.WATCH
-    assert och.candidate_flag(s, 85.0)["tier"] == xa.EXIT
-    assert och.candidate_flag(s, 99.0) is None
-    assert och.candidate_flag(s, None) is None and och.candidate_flag(None, 90.0) is None
-    f = och.candidate_flag(s, 92.0)
-    assert set(f) == {"tier", "dd_from_peak_pct", "trend_ma"} and f["trend_ma"] == 50
+    assert och.watch_line(och.decide(s, 92.0)).startswith("its own chart is 8.0% below")
+    assert och.watch_line(och.decide(s, 85.0)) is None        # EXIT: a hold
+    assert och.watch_line(och.decide(s, 99.0)) is None        # no tier
+    assert och.watch_line(och.decide(s, None)) is None
+    assert och.watch_line(och.decide(None, 90.0)) is None
+    assert not hasattr(och, "candidate_flag")
 
 
 # ═════════════════ 3. ledger / registry / held buys ═════════════════

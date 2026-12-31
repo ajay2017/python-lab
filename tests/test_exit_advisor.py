@@ -25,8 +25,6 @@ from stock_analyzer.exit_advisor import (
     _peak_window_bars,
     assess_holding,
     assess_risk_off_derisk,
-    candidate_deterioration_caption,
-    candidate_deterioration_flag,
     classify_deterioration_tier,
     market_risk_posture,
     risk_off_regime,
@@ -505,110 +503,8 @@ def test_same_day_buy_no_longer_manufactures_a_false_exit():
     assert old_tier == EXIT
 
 
-# ── candidate_deterioration_flag — warn-only pre-purchase check ─────────────
-# A NOT-YET-OWNED buy candidate's own chart, scored with synthetic holding
-# inputs (avg_cost=price, shares=0) so the P&L-based escalation legs stay
-# inert — the candidate can never appear "underwater" or carry a $ loss when
-# there is no position at all.
-
-def _declining_candidate_frame(n=80, peak=150.0, trough=100.0):
-    """Flat at `peak` for a stretch, then a steady decline to `trough`,
-    ending below the trend MA — a genuine downtrend for a candidate.
-    """
-    head = [peak] * 20
-    decline = [peak - (peak - trough) * i / (n - 21) for i in range(n - 20)]
-    return _frame(head + decline)
-
-
-def test_candidate_deterioration_flag_fires_on_genuine_downtrend():
-    df = _declining_candidate_frame()
-    price = float(df["Close"].iloc[-1])
-    result = candidate_deterioration_flag("XYZ", df, None, price=price, atr=1.0)
-    assert result is not None
-    assert result["tier"] in (WATCH, TRIM, EXIT)
-
-
-def test_candidate_deterioration_flag_none_when_sma_missing():
-    df = pd.DataFrame({"Close": [100.0] * 60})   # no SMA_50 column at all
-    assert candidate_deterioration_flag("XYZ", df, None, price=100.0, atr=1.0) is None
-
-
-def test_candidate_deterioration_flag_none_when_df_missing():
-    assert candidate_deterioration_flag("XYZ", None, None, price=100.0, atr=1.0) is None
-
-
-def test_candidate_deterioration_flag_none_when_price_non_positive():
-    df = _declining_candidate_frame()
-    assert candidate_deterioration_flag("XYZ", df, None, price=0.0, atr=1.0) is None
-
-
-def test_candidate_deterioration_flag_no_false_underwater_escalation():
-    """avg_cost=price / shares=0 must keep the P&L escalation legs inert — a
-    candidate that is post-peak-but-only-mildly-down (below every TRIM/EXIT
-    floor) must classify as None, not escalate via a fabricated $ loss.
-    """
-    # Flat for a long stretch, then a shallow (2%) dip — below every drawdown
-    # floor (WATCH_DD_PCT=6.0 and up), so this must NOT fire at all.
-    closes = [100.0] * 70 + [99.0, 98.5, 98.0, 98.2, 98.0]
-    df = _frame(closes)
-    price = float(df["Close"].iloc[-1])
-    result = candidate_deterioration_flag("XYZ", df, None, price=price, atr=0.5)
-    assert result is None
-
-
-# ── candidate_deterioration_caption — warn-only string rendering ────────────
-
-def _flag(tier, dd=12.3, trend_ma=DETERIORATION_TREND_MA):
-    """Minimal synthetic flag dict — candidate_deterioration_caption only
-    reads tier / dd_from_peak_pct / trend_ma, so a synthetic dict exercises
-    every tier deterministically without needing a real df shaped to trip
-    that exact tier.
-    """
-    return {"tier": tier, "dd_from_peak_pct": dd, "trend_ma": trend_ma}
-
-
-def test_candidate_deterioration_caption_none_flag_returns_none():
-    assert candidate_deterioration_caption(None, "XYZ", verdict_phrase="a buy") is None
-
-
-def test_candidate_deterioration_caption_watch_phrase():
-    caption = candidate_deterioration_caption(_flag(WATCH), "XYZ", verdict_phrase="a buy")
-    assert caption is not None
-    assert "early technical weakness" in caption
-
-
-def test_candidate_deterioration_caption_trim_phrase():
-    caption = candidate_deterioration_caption(_flag(TRIM), "XYZ", verdict_phrase="a buy")
-    assert "a weakening trend" in caption
-
-
-def test_candidate_deterioration_caption_exit_phrase():
-    caption = candidate_deterioration_caption(_flag(EXIT), "XYZ", verdict_phrase="a buy")
-    assert "a broken trend / deep drawdown" in caption
-
-
-def test_candidate_deterioration_caption_interpolates_ticker_dd_and_ma():
-    caption = candidate_deterioration_caption(_flag(TRIM, dd=17.6, trend_ma=50), "ENVA", verdict_phrase="a buy")
-    assert "ENVA" in caption
-    assert "17.6%" in caption
-    assert "50-day" in caption
-
-
-def test_candidate_deterioration_caption_verdict_phrase_a_buy():
-    caption = candidate_deterioration_caption(_flag(TRIM), "XYZ", verdict_phrase="a buy")
-    assert "rates it a buy" in caption
-
-
-def test_candidate_deterioration_caption_verdict_phrase_enter_now():
-    caption = candidate_deterioration_caption(_flag(TRIM), "XYZ", verdict_phrase="ENTER NOW")
-    assert "rates it ENTER NOW" in caption
-
-
-def test_candidate_deterioration_caption_no_markdown_or_math_mode():
-    for tier in (WATCH, TRIM, EXIT):
-        caption = candidate_deterioration_caption(_flag(tier), "XYZ", verdict_phrase="a buy")
-        assert "**" not in caption
-        assert "$" not in caption
+# D1 C6: `candidate_deterioration_flag` / `candidate_deterioration_caption` were deleted (the buy's chart
+# fact is `own_chart_hold.watch_line`; tests/test_d1_c6_watch_line.py and tests/test_d1_c6_wiring.py).
 
 
 # ── #29: peak anchored on the buy DATE (MRVL 2026-10-31) ─────────────────────

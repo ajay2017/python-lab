@@ -394,7 +394,7 @@ def _badge_line(badge, line) -> str:
 
 
 def card_text(view, card) -> dict:
-    """``{"title", "summary", "detail", "sized_line", "deterioration_warning", "institutional_lens"}`` for a
+    """``{"title", "summary", "detail", "sized_line", "institutional_lens"}`` for a
     Ready card, so its
     words agree with its decision (one voice per card). For kind "buy" the card's own title / summary /
     detail are returned
@@ -405,10 +405,8 @@ def card_text(view, card) -> dict:
     no advisor prose survives, so no buy sentence can reach a card whose decision is not a sized buy
     (WatchlistActionBoxNotDecision, owner W1 2026-12-28; score and R:R stay in the card's chips and
     "Conditions met"); `sized_line` is None.
-    `deterioration_warning` is the chart caption to show under the card: for a buy, the card's own
-    ENTER NOW caption; for any other kind, the card's chart-only caption (no "the composite still rates it
-    ENTER NOW" clause, which would be a second voice beside the decision), or None when the card has
-    none (never the ENTER NOW caption: no caption beats a second voice). `institutional_lens` is the
+    There is no chart caption key (D1 C6, D2): a buy's own-chart WATCH clause rides inside its own
+    summary, and a card that is not a buy carries no chart fact. `institutional_lens` is the
     card's "Why this matters" text for a buy (None when it has none), and None for every other kind:
     the ENTER_NOW lens ("Execute the plan") beside a hold would be a second voice urging a buy
     (WatchlistLensBesideHold). No HTML is added. Never raises."""
@@ -425,8 +423,6 @@ def card_text(view, card) -> dict:
             return {"title": c.get("title") if isinstance(c.get("title"), str) else "",
                     "summary": c.get("summary") if isinstance(c.get("summary"), str) else "",
                     "detail": detail, "sized_line": sized,
-                    "deterioration_warning": (c.get("deterioration_warning")
-                                              if isinstance(c.get("deterioration_warning"), str) else None),
                     "institutional_lens": (c.get("institutional_lens")
                                            if isinstance(c.get("institutional_lens"), str)
                                            and c.get("institutional_lens").strip() else None)}
@@ -435,9 +431,7 @@ def card_text(view, card) -> dict:
         return {"title": f"{_card_ticker(c)} — Ready on its numbers",
                 "summary": _badge_line(badge, line),
                 "detail": line if line else badge, "sized_line": None,
-                "deterioration_warning": (c.get("deterioration_chart_only")
-                                          if isinstance(c.get("deterioration_chart_only"), str) else None),
                 "institutional_lens": None}
     except Exception:
         return {"title": "", "summary": BADGE_NO_DECISION, "detail": "", "sized_line": None,
-                "deterioration_warning": None, "institutional_lens": None}
+                "institutional_lens": None}

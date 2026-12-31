@@ -34,7 +34,6 @@ from stock_analyzer.constants import (
     WATCHLIST_APPROACHING_ZONE_PCT,
     WATCHLIST_CONSTRUCTIVE_SCORE,
 )
-from stock_analyzer import exit_advisor
 from stock_analyzer import own_chart_hold as _own_chart
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer import entry_rr
@@ -406,18 +405,17 @@ def _build_watchlist_recommendation(
     is breached. The soft concern that remains is the provider-label lines (the
     Grow Today sector overlap was deleted with F-393, C4d).
 
-    spy_df (optional): benchmark history, ACCEPTED BUT UNUSED since D1 C2 (G-42): the warn-only
-        pre-purchase deterioration caption on the clean ENTER_NOW branch (2026-09-16, ENVA incident
-        follow-on to F-39i's Grow Today fix) is now read by `own_chart_hold` from the completed bars
-        before `entry_ctx["as_of"]`, with no benchmark, so it is the SAME read as the own-chart BUY
-        hold (a buy card never carries an EXIT-tier line). `entry_ctx` None / no `as_of` = no caption.
+    spy_df (optional): benchmark history, ACCEPTED BUT UNUSED since D1 C2 (G-42). The chart fact a
+        buy carries (D1 C6, D2) is `own_chart_hold.watch_line`, read from the entry check's pass note
+        (completed bars before `entry_ctx["as_of"]`, no benchmark), so it is the SAME read as the
+        own-chart BUY hold. `entry_ctx` None / no `as_of` = no clause.
 
     Keys: ticker, action, priority, score, signal, price, entry_lo, entry_hi,
           stop, rr, earn_days, ps, title, readiness_pct, summary, detail,
           conditions_met, conditions_missing, institutional_lens,
           portfolio_caution (str | None — soft warning rendered inside the card)
-          deterioration_warning (str | None — set ONLY on the clean ENTER_NOW
-          pass-through; awareness only, never suppresses or changes the call)
+          deterioration_warning (always None: the 📉 caption was retired by D1 C6; an ENTER_NOW
+          buy's own-chart WATCH clause rides in `summary`, and `institutional_lens` is "" then)
     """
     score       = _f(data.get("total"))
     rec_label   = str((data.get("rec") or {}).get("label", ""))
@@ -788,37 +786,16 @@ def _build_watchlist_recommendation(
 
         soft_caution = gate["reason"] if (gate and gate["severity"] == "soft") else None
 
-        # Pre-purchase deterioration warning (2026-09-16, ENVA incident
-        # follow-on to the 2026-09-11 ON/F-39i Grow Today fix) — warn-only,
-        # never suppresses or downgrades this ENTER_NOW call. Describes the
-        # CANDIDATE STOCK's own chart, not a position (the user doesn't own
-        # it yet). Scoped to this clean pass-through branch only — the
-        # hard-breach-downgraded NEAR_ENTRY case above and every other
-        # action branch deliberately do not compute this.
+        # D1 C6 (D2, owner 2026-12-28): the chart fact is NOT a caption any more. A buy whose own
+        # chart reads WATCH carries ONE clause inside its own reason (`_chart_watch`, below), read
+        # from the entry check's own pass note, so the card, Home and the cron are one read; a card
+        # that is not a buy carries no chart fact. The 📉 `deterioration_warning` caption (ENVA
+        # incident, 2026-09-16) is retired: the `_card` key stays and is always None.
         # Shared new-entry check (chunk 3): AFTER the hard fit gates above, so a
         # G-05/G-06/G-13 downgrade keeps precedence. Only this branch is
         # affected (D9) — REMOVE/NEAR_ENTRY/WAIT/HOLD_OFF_EARNINGS are untouched.
         # Computed BEFORE the hold decision so a held card carries them too
         # (chunk-3 review item 6). Pure; the legacy path's output is unchanged.
-        # D1 C2 (R4): the candidate's chart line is read from the SAME completed-bar read the
-        # own-chart hold (G-42) uses, so a buy card never carries an EXIT-tier line and the page,
-        # Home and the cron can't disagree. `as_of` None (no entry ctx, not wired) = no line, never
-        # the old reader (which read today's partial bar and the bundle's SMA column).
-        _chart_as_of = entry_ctx.get("as_of") if isinstance(entry_ctx, dict) else None
-        _cand_det = _own_chart.candidate_flag(_own_chart.read(data.get("df"), _chart_as_of), price)
-        _det_warning = exit_advisor.candidate_deterioration_caption(
-            _cand_det, ticker, verdict_phrase="ENTER NOW",
-        )
-        # The chart description with no verdict clause: 📋 Watchlist shows it instead of the
-        # ENTER NOW caption on a Ready card that is not a sized buy today
-        # (WatchlistDetCaptionEnterNow; `watchlist_mirror.card_text`).
-        _det_chart_only = exit_advisor.candidate_deterioration_caption(
-            _cand_det, ticker, verdict_phrase=None,
-        )
-        # A held card is not an ENTER NOW call: same flag, its own phrase.
-        _det_warning_held = exit_advisor.candidate_deterioration_caption(
-            _cand_det, ticker, verdict_phrase="ready on its own numbers",
-        )
 
         _entry_unchecked = None
         _entry_passed = None
@@ -856,18 +833,10 @@ def _build_watchlist_recommendation(
                 _chk = None   # fail CLOSED: _entry_held_card builds check_failed
             _held_args = (score, rec_label, price, entry_lo, entry_hi,
                           stop, rr, earn_days, in_zone)
-            # A card built with no usable check result (a crashed or malformed check) is a
-            # check_failed card: it never carries the EXIT-tier chart line (a second voice beside a
-            # held card whose own-chart check never ran), whatever the chart reads.
-            _det_held_blind = (None if (isinstance(_cand_det, dict)
-                                        and _cand_det.get("tier") == exit_advisor.EXIT)
-                               else _det_warning_held)
             try:
                 _held_card = _entry_held_card(
                     ticker, _chk, *_held_args,
                     portfolio_caution=soft_caution,
-                    deterioration_warning=(_det_warning_held if isinstance(_chk, dict)
-                                           else _det_held_blind),
                 )
                 _unchk = None if _chk is None else _chk.get("unchecked")
                 _entry_unchecked = [] if _unchk is None else list(_unchk)
@@ -878,7 +847,7 @@ def _build_watchlist_recommendation(
                 # never a dropped name (chunk-3 review item 2).
                 _held_card = _entry_held_card(
                     ticker, None, *_held_args,
-                    portfolio_caution=soft_caution, deterioration_warning=_det_held_blind,
+                    portfolio_caution=soft_caution,
                 )
             if _held_card is not None:
                 # GroupCapUnnamedBehindHold C3 (display only): when the correlated-group cap would
@@ -912,14 +881,28 @@ def _build_watchlist_recommendation(
         _stretch_pass = next((p.get("detail") for p in (_entry_passed or [])
                               if isinstance(p, dict) and p.get("check") == "stretch"
                               and p.get("stretch") is not None and p.get("detail")), None)
+        # D1 C6 (D2): the own-chart WATCH clause, from the check's own pass note (the `_stretch_pass`
+        # pattern), so it exists only when the own-chart check ran on THIS card and cleared a WATCH
+        # read. It rides inside the buy's own reason and nowhere else.
+        _chart_watch = next((p.get("watch") for p in (_entry_passed or [])
+                             if isinstance(p, dict) and p.get("check") == "deterioration"
+                             and isinstance(p.get("watch"), str) and p.get("watch")), None)
         # An eligible ENTER_NOW can still carry `entry_unchecked` notes (a check that could
         # not run, e.g. news unread): the summary says "ran pass", never "every check passes".
         _n_unchk = len(_entry_unchecked) if _entry_unchecked else 0
-        _enter_tail = (
-            f". The entry checks that ran pass ({_n_unchk} couldn't run, named below): "
-            "open the position today."
-            if _n_unchk else ". Every entry check passes: open the position today."
-        )
+        if _chart_watch:
+            _enter_tail = (
+                f". The entry checks that ran pass ({_chart_watch}; {_n_unchk} couldn't run, "
+                "named below): open the position today."
+                if _n_unchk else
+                f". Every entry check passes ({_chart_watch}): open the position today."
+            )
+        else:
+            _enter_tail = (
+                f". The entry checks that ran pass ({_n_unchk} couldn't run, named below): "
+                "open the position today."
+                if _n_unchk else ". Every entry check passes: open the position today."
+            )
         _enter_card = _card(
             ticker, "ENTER_NOW", score, rec_label, price, entry_lo, entry_hi,
             stop, rr, earn_days,
@@ -983,23 +966,23 @@ def _build_watchlist_recommendation(
             # simply does not render now. app.py ~23183 is its only consumer;
             # it does not reach the email path.
             conditions_missing=[],
-            institutional_lens=(
+            # D1 C6: no "Execute the plan" lens on a buy that carries the own-chart clause ("" is the
+            # house no-lens value; `card_text` maps it to None and the page draws no expander).
+            institutional_lens=("" if _chart_watch else (
                 "The hardest discipline in investing is not the analysis — it's the execution. "
                 "When a watchlist stock finally hits its entry zone with a confirmed thesis, "
                 "the tendency is to hesitate: 'Maybe I should wait a bit longer.' "
                 "Professional traders call this 'entry paralysis' — it's the flip side of chasing. "
                 "You did the work by building the watchlist. The setup you planned for is here. "
                 "Execute the plan. Adjust the stop as the position matures."
-            ),
+            )),
             portfolio_caution=soft_caution,
-            deterioration_warning=_det_warning,
+            deterioration_warning=None,        # retired (D1 C6): the clause is in the summary
         )
         if _entry_unchecked is not None:
             _enter_card["entry_unchecked"] = _entry_unchecked
         if _entry_passed is not None:
             _enter_card["entry_passed"] = _entry_passed
-        if _det_chart_only is not None:
-            _enter_card["deterioration_chart_only"] = _det_chart_only
         return _enter_card
 
     # ── NEAR ENTRY — price already in zone, R:R not yet validated ───────────
@@ -1275,10 +1258,9 @@ def _card(
     suppression_kind: str | None = None,
     gate_value: float | None = None,
     gate_threshold: float | None = None,
-    # Warn-only pre-purchase deterioration disclosure (2026-09-16, ENVA
-    # incident follow-on to F-39i) — set ONLY by the clean ENTER_NOW
-    # pass-through branch. Additive display string; never influences action,
-    # score, rr, or any gate/suppression field above.
+    # RETIRED by D1 C6 (D2): the 2026-09-16 pre-purchase chart caption. Always None now; the key
+    # stays so every consumer and the legacy golden keep their shape. The WATCH clause rides in
+    # an ENTER_NOW buy's summary instead.
     deterioration_warning: str | None = None,
     # R:R-pullback estimate (2026-10-28) — additive, display-only; set ONLY by
     # the G-13 branch. The dict from rr_pullback.pullback_to_rr, or None.
@@ -1514,7 +1496,7 @@ def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo
 
 def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
                      stop, rr, earn_days, in_zone,
-                     portfolio_caution=None, deterioration_warning=None):
+                     portfolio_caution=None):
     """ENTRY_HELD card when the shared entry check holds a would-be ENTER_NOW,
     else None (eligible). ``chk is None`` means the check raised: fail CLOSED
     (hold_kind "check_failed", no suppression_kind, so no ledger row).
@@ -1564,11 +1546,8 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     _disputed = any(h["check"] == "price_dispute" for h in holds)
     # D1 C2 (F2): ANY own-chart EXIT hold on the card, binding or not, keys the title, the detail and
     # the lens (the `_disputed` pattern): a name whose own chart reads EXIT is never "ready on its own
-    # numbers" (the numbers are the problem), whichever hold happens to bind. It also carries no
-    # `deterioration_warning` caption (the hold says it).
+    # numbers" (the numbers are the problem), whichever hold happens to bind.
     _chart = chart_raw is not None
-    if _chart:
-        deterioration_warning = None
     card = _card(
         ticker, "ENTRY_HELD", score, rec_label, price, entry_lo, entry_hi,
         stop, rr, earn_days,
@@ -1611,7 +1590,7 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
         gate_value=binding.get("gate_value"),
         gate_threshold=binding.get("gate_threshold"),
         portfolio_caution=portfolio_caution,
-        deterioration_warning=deterioration_warning,
+        deterioration_warning=None,            # retired (D1 C6): a held card carries no chart caption
     )
     card["hold_kind"] = kind
     card["holds"] = [dict(h) for h in holds]

@@ -672,7 +672,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
             unchecked.append({"check": r.get("check"), "why": r.get("why")})
         elif kind == "passed":
             note = {"check": r.get("check"), "detail": r.get("detail")}
-            for k in ("n", "compound", "stretch", "lane", "young"):
+            for k in ("n", "compound", "stretch", "lane", "young", "watch"):
                 if k in r:
                     note[k] = r[k]
             passed.append(note)

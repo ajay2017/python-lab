@@ -259,7 +259,8 @@ def test_the_box_sits_after_the_price_held_box_and_escapes_dollars():
 
 def test_synth_schema_ver_is_87_and_names_the_new_keys_with_the_s1_reason_as_was_86():
     line = next(ln for ln in _APP.splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.startswith("    _SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ")   # 91 -> 92 by it
+    assert line.startswith("    _SYNTH_SCHEMA_VER = 93  # bumped: D1 C6 (D2), ")   # 92 -> 93 by D1 C6 (D2); 91 -> 92 by WatchlistHeldSetIgnoresBroker A1
+    assert "; was 92: WatchlistHeldSetIgnoresBroker A1: " in line
     assert "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "deterioration_held_picks" in line and "deterioration_unread_picks" in line

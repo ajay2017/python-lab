@@ -463,7 +463,7 @@ def test_the_schema_is_78_with_the_c2_reason_first():
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
     # 79 -> 80 by A6 C2, 80 -> 81 by RiskAdvisorElevatedVsRoom C3: A6 C2's reason is now the
     # "was 80:" link, SellSignalEitherOr's the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 92  # bumped: WatchlistHeldSetIgnoresBroker A1: ") and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 93  # bumped: D1 C6 (D2), ") and "; was 92: WatchlistHeldSetIgnoresBroker A1: " in line.strip() and "; was 91: B-W1 (DeRiskUnreadYourself and CheckBeforeActingEngineLines), " in line.strip()
     assert "; was 90: DisputeGraceRepeats (S2b day 2), " in line
     assert "; was 80: A6 C2, " in line
     assert "; was 79: SellSignalEitherOr: " in line

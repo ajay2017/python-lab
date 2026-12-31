@@ -281,20 +281,25 @@ def test_chart_read_is_on_every_candidate_and_json_safe():
 
 
 def test_no_grow_pick_ever_carries_an_exit_tier_caption():
-    exit_phrase = exit_advisor._CANDIDATE_TIER_PHRASE[exit_advisor.EXIT]
+    """D1 C6: the caption is gone; a pick's `chart_watch` is the WATCH clause of the SAME read the
+    gate decides on, and None at every other price (an EXIT price is held, never a pick)."""
     for df_of in (frame, lambda: frame(partial_today=70.0)):       # 70.0: a partial bar that would flip the old reader
         for px in (79.0, 85.0, 87.99, 88.0, 88.01, 89.0, 92.0, 99.0):
             rows = _rows(("ZGRID", 90.0, "Energy", px))
             g = _go(_scn(rows, dfs={"ZGRID": df_of()}))
             for p in g["new_picks"]:
-                assert exit_phrase not in str(p.get("deterioration_warning")), px
+                assert "deterioration_warning" not in p, px
+                want = och.watch_line(och.decide(p["chart_read"], p["price"]))
+                assert p["chart_watch"] == want, px
+                assert "reads EXIT" not in str(p["chart_watch"]), px
             assert ("ZGRID" in _held(g)) == (px <= 88.0), px       # the hold is the line, exactly
 
 
 def test_the_caption_and_the_hold_are_one_read_with_a_partial_bar():
     # the old reader read today's partial bar (70.0 here); the one read ignores it
     g = _go(_scn(_rows(("ZGRID", 90.0, "Energy", 99.0)), dfs={"ZGRID": frame(partial_today=70.0)}))
-    assert _t(g["new_picks"]) == ["ZGRID"] and g["new_picks"][0]["deterioration_warning"] is None
+    assert _t(g["new_picks"]) == ["ZGRID"] and g["new_picks"][0]["chart_watch"] is None
+    assert "deterioration_warning" not in g["new_picks"][0]
 
 
 # ═══════════════════ L7: every build caller passes trend_state ═══════════════════════
@@ -585,7 +590,6 @@ _WL_CTX = {"tone_state": {"tone": "flat", "sp500_pct": -0.1, "available": True, 
 
 def test_a_crashed_entry_check_card_carries_no_exit_tier_caption(monkeypatch):
     from stock_analyzer import watchlist_advisor as wa
-    exit_phrase = exit_advisor._CANDIDATE_TIER_PHRASE[exit_advisor.EXIT]
 
     def _boom(**_k):
         raise RuntimeError("check crashed")
@@ -593,19 +597,18 @@ def test_a_crashed_entry_check_card_carries_no_exit_tier_caption(monkeypatch):
     monkeypatch.setattr(wa._entry_elig, "entry_check", _boom)
     card = wa.build_watchlist_recommendation("XYZ", _watchlist_data(), entry_ctx=dict(_WL_CTX))
     assert card["hold_kind"] == "check_failed"
-    assert exit_phrase not in str(card.get("deterioration_warning"))
-    # control: the chart reads EXIT (the caption helper would print the EXIT phrase)
-    flag = och.candidate_flag(och.read(_watchlist_data()["df"], date(2026, 12, 28)), 85.0)
-    assert flag["tier"] == exit_advisor.EXIT
+    assert card["deterioration_warning"] is None
+    # control: the chart reads EXIT (the old caption helper would have printed the EXIT phrase)
+    d = och.decide(och.read(_watchlist_data()["df"], date(2026, 12, 28)), 85.0)
+    assert d["state"] == "hold" and d["tier"] == exit_advisor.EXIT
 
 
 def test_a_malformed_entry_check_card_carries_no_exit_tier_caption(monkeypatch):
     from stock_analyzer import watchlist_advisor as wa
-    exit_phrase = exit_advisor._CANDIDATE_TIER_PHRASE[exit_advisor.EXIT]
     monkeypatch.setattr(wa._entry_elig, "entry_check", lambda **_k: {"eligible": False,
                                                                    "holds": 5})
     card = wa.build_watchlist_recommendation("XYZ", _watchlist_data(), entry_ctx=dict(_WL_CTX))
-    assert exit_phrase not in str(card.get("deterioration_warning"))
+    assert card["deterioration_warning"] is None
 
 
 # (4) the G-42 / G-42g texts are built from the constants

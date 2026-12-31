@@ -91,12 +91,19 @@ def pick_card_view(item, day) -> dict:
     colour; a hold reads "⏸ Not a buy today" in amber, a check that couldn't run "🔍 No
     decision" in grey), ``line`` (``card_one_liner``) and ``line_color``, ``show_conviction`` /
     ``show_firmness`` (a buy only: a hold drops both badges) and ``band`` (``etf`` /
-    ``strong_buy`` / ``buy`` for a buy, else the kind).  JSON-safe; never raises."""
+    ``strong_buy`` / ``buy`` for a buy, else the kind).  A buy whose own chart reads WATCH
+    (``item["chart_watch"]``, `own_chart_hold.watch_line`, D1 C6) ends its line with that clause as
+    one sentence ("Its own chart is ... short of the EXIT line that would hold it."); a card that
+    is not a buy never carries it.  JSON-safe; never raises."""
     try:
         kind = _kind(item, day)
         line = entry_day_view.card_one_liner(item, day)
         if kind == KIND_BUY:
             label, color = _verdict(item)
+            w = item.get("chart_watch")
+            if isinstance(w, str) and w:
+                s = w[0].upper() + w[1:] + "."
+                line = f"{line} {s}" if line else s
             return {"kind": kind, "badge_text": label, "badge_color": color,
                     "border_color": color, "line": line, "line_color": color,
                     "show_conviction": True, "show_firmness": True, "band": _buy_band(item)}

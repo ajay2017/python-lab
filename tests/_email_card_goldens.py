@@ -1,7 +1,12 @@
 """HEAD goldens of `notify._watchlist_card_html` for SIZED buy entries (EmailUnsizedReadyOpenNow T11).
 
 Captured at HEAD 6d2d4d0b before the card was branched on `watchlist_card_call.decide`; never regenerate:
-a sized buy card must stay byte-identical."""
+a sized buy card must stay byte-identical.
+
+D1 C6 (owner D2, 2026-12-31) is the one hand-edited exception, on the two cards built from `FULL_BUY`
+("full", "full_dated_tagged_wash"), which carries a legacy `deterioration_warning` string: the amber
+"WITH CAUTION" header became "READY TO ENTER" in green (#f59e0b to #22c55e on that card) and the
+"Caution <x>" line went (its place is the same whitespace-only line a clean card has). Nothing else moved."""
 
 BUY_CARD_GOLDEN = {'clean': '\n'
           '        <div style="border-left:4px solid #22c55e;background:#1c1917;border-radius:0 '
@@ -66,13 +71,13 @@ BUY_CARD_GOLDEN = {'clean': '\n'
                         '          \n'
                         '        </div>',
  'full': '\n'
-         '        <div style="border-left:4px solid #f59e0b;background:#1c1917;border-radius:0 6px '
+         '        <div style="border-left:4px solid #22c55e;background:#1c1917;border-radius:0 6px '
          '6px 0;\n'
          '                    padding:12px 16px;margin:0 0 10px '
          '0;font-family:Arial,Helvetica,sans-serif">\n'
          '          <div '
-         'style="color:#f59e0b;font-weight:700;font-size:13px;letter-spacing:.3px">\n'
-         '            ⚠️ READY TO ENTER &nbsp;·&nbsp; WITH CAUTION &nbsp;·&nbsp; <span '
+         'style="color:#22c55e;font-weight:700;font-size:13px;letter-spacing:.3px">\n'
+         '            ✅ READY TO ENTER &nbsp;·&nbsp; <span '
          'style="color:#e5e7eb">WLB</span>\n'
          '            <span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite '
          '70/100</span>\n'
@@ -89,8 +94,7 @@ BUY_CARD_GOLDEN = {'clean': '\n'
          'a larger share of the capital you actually hold.</div>\n'
          '          <div style="color:#a8a29e;font-size:12px;margin-top:4px"><strong>bold</strong> '
          '&lt;i&gt;s&lt;/i&gt; Every entry check passes: open the position today.</div>\n'
-         '          <div style="color:#a8a29e;font-size:12px;margin-top:4px">Caution '
-         '&lt;x&gt;</div>\n'
+         '          \n'
          '          <div style="color:#78716c;font-size:11px;margin-top:4px">News checked: no '
          'negative headlines</div>\n'
          '          <div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: News '
@@ -100,12 +104,12 @@ BUY_CARD_GOLDEN = {'clean': '\n'
          '        </div>',
  'full_dated_tagged_wash': '\n'
                            '        <div style="border-left:4px solid '
-                           '#f59e0b;background:#1c1917;border-radius:0 6px 6px 0;\n'
+                           '#22c55e;background:#1c1917;border-radius:0 6px 6px 0;\n'
                            '                    padding:12px 16px;margin:0 0 10px '
                            '0;font-family:Arial,Helvetica,sans-serif">\n'
                            '          <div '
-                           'style="color:#f59e0b;font-weight:700;font-size:13px;letter-spacing:.3px">\n'
-                           '            ⚠️ READY TO ENTER &nbsp;·&nbsp; WITH CAUTION &nbsp;·&nbsp; '
+                           'style="color:#22c55e;font-weight:700;font-size:13px;letter-spacing:.3px">\n'
+                           '            ✅ READY TO ENTER &nbsp;·&nbsp; '
                            '<span style="color:#e5e7eb">WLB</span>\n'
                            '            <span '
                            'style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite '
@@ -136,9 +140,7 @@ BUY_CARD_GOLDEN = {'clean': '\n'
                            'style="color:#a8a29e;font-size:12px;margin-top:4px"><strong>bold</strong> '
                            '&lt;i&gt;s&lt;/i&gt; Every entry check passes: open the position '
                            'today.</div>\n'
-                           '          <div '
-                           'style="color:#a8a29e;font-size:12px;margin-top:4px">Caution '
-                           '&lt;x&gt;</div>\n'
+                           '          \n'
                            '          <div '
                            'style="color:#78716c;font-size:11px;margin-top:4px">News checked: no '
                            'negative headlines</div>\n'

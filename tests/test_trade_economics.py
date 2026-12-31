@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from stock_analyzer.trade_economics import breakeven_hit_rate, entry_tier, trade_economics
+from stock_analyzer.trade_economics import breakeven_hit_rate, trade_economics
 
 pytestmark = pytest.mark.fast
 
@@ -157,22 +157,3 @@ def test_ok_state_simple_round_numbers():
     assert out["target"] == pytest.approx(120.0)
     assert out["gain_per_share"] == pytest.approx(20.0)
     assert out["breakeven_pct"] == pytest.approx(100.0 / 3.0, abs=1e-6)
-
-
-# ── entry_tier ───────────────────────────────────────────────────────────────
-
-def test_entry_tier_clean_when_none():
-    assert entry_tier(None) == "clean"
-
-
-def test_entry_tier_clean_when_empty_string():
-    assert entry_tier("") == "clean"
-
-
-def test_entry_tier_clean_when_not_a_string():
-    assert entry_tier(42) == "clean"
-    assert entry_tier([]) == "clean"
-
-
-def test_entry_tier_caution_when_non_empty_string():
-    assert entry_tier("chart looks broken") == "caution"

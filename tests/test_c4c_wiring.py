@@ -210,6 +210,8 @@ def test_ready_source_is_defined_after_the_card_helpers():
     "🎯 Actionable",
     "✅ Enter Now",
     "Grow Today + this page",
+    '"deterioration_warning": _wl_ct["deterioration_warning"]',     # D1 C6: the caption is retired
+    'st.caption(_wr["deterioration_warning"])',
 ])
 def test_watchlist_page_no_longer_says(gone):
     assert gone not in _wl_page_src()
@@ -219,7 +221,6 @@ def test_watchlist_page_no_longer_says(gone):
     '"✅ Buy now"', "No Watchlist sizes: ", "sizes_label(", "🎯 Ready or near",
     "Grow Today + its 📋 Watchlist block", "back at or near their entry",
     "back at or near its entry", "watchlist_release_offered(", "card_text(",
-    '"deterioration_warning": _wl_ct["deterioration_warning"]',
     '"institutional_lens": _wl_ct["institutional_lens"]',   # WatchlistLensBesideHold app leg
     '"detail": _wl_ct["detail"]',   # WatchlistActionBoxNotDecision: the box body is card_text's detail
 ])
