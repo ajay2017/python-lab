@@ -313,6 +313,7 @@ def test_compute_morning_picks_after_the_close_makes_no_picks():
         "port_df": pd.DataFrame({"Ticker": ["AAPL"], "Market Value": [1000.0]}),
         "held_data": {"AAPL": {}}, "fragility": None, "spy_6mo": None, "spy_1y": None,
         "vix": None, "holdings_df": pd.DataFrame({"Ticker": ["AAPL"]}),
+        "trades_df": pd.DataFrame(), "trades_read": True,   # the held set reads today's journal buys
     }
     scanner = pd.DataFrame([{"Ticker": "NVDA", "Score": 90.0, "Price": 100.0, "Signal": "Buy",
                              "Sector": "Technology", "RSI": 60.0, "1M Momentum": 5.0,

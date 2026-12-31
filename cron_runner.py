@@ -82,6 +82,7 @@ from datetime import datetime, timedelta
 import pytz
 
 from stock_analyzer import broker_connection
+from stock_analyzer import broker_held   # WatchlistHeldSetIgnoresBroker B-f: the held-set log / footer / failure line
 from stock_analyzer import broker_orders
 from stock_analyzer import broker_sync
 from stock_analyzer import cron_fire_day
@@ -547,6 +548,36 @@ def _news_feed_check(*feeds) -> "str | None":
     return line
 
 
+def _held_check_log(payload, lane) -> None:
+    """WatchlistHeldSetIgnoresBroker B-f: the run's held-for-buys log line (journal + today's buys +
+    Robinhood-only names, the anchor, the connection caveat; or "Robinhood unread: journal only").
+    Log only: it changes no send gate, fingerprint, size or lane result. Never raises."""
+    try:
+        hc = payload.get("held_check") if isinstance(payload, dict) else None
+        if isinstance(hc, dict) and isinstance(hc.get("log"), str) and hc["log"]:
+            _log(f"{lane}: {hc['log']}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _held_footer_lines(*payloads) -> list:
+    """WatchlistHeldSetIgnoresBroker B-f: the email footer lines (one per name a lane would have
+    offered that Robinhood alone kept out) from each payload's `held_check`, de-duplicated in order.
+    [] when there is nothing to say. They ride only on an email already being sent: never part of a
+    send gate, a subject, a preview or a fingerprint. Never raises."""
+    out: list = []
+    try:
+        for p in payloads:
+            hc = p.get("held_check") if isinstance(p, dict) else None
+            lines = hc.get("lines") if isinstance(hc, dict) else None
+            for ln in (lines if isinstance(lines, list) else []):
+                if isinstance(ln, str) and ln and ln not in out:
+                    out.append(ln)
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
 def _entry_hold_text(hold) -> str:
     """Log wording for the Grow Today `diag["entry_hold"]` check name (buy-check
     C4b): why the run's new picks were held."""
@@ -564,6 +595,9 @@ def _entry_hold_text(hold) -> str:
     if hold == trend_hold.CHECK_UNREAD:
         # entry-holds Batch A1: the S&P 500 trend couldn't be read (an abstention).
         return "S&P 500 trend couldn't be read — new picks held (G-34)"
+    if hold == broker_held.CHECK_HELD_UNREAD:
+        # WatchlistHeldSetIgnoresBroker B-b: the set of names already held couldn't be built.
+        return "the names you already hold couldn't be read — new picks held"
     return "the market read isn't today's session — new picks held (G-34)"
 
 
@@ -3455,6 +3489,7 @@ def _run_scan(now_et, force: bool) -> int:
     # U7 C4: which net capital the sizes below were built from (journal, or
     # Robinhood's positions when they said less).
     _log(payload.get("net_capital_check") or "net capital source=n/a frame=not computed")
+    _held_check_log(payload, "scan")   # WatchlistHeldSetIgnoresBroker B-f: log only
     _log_beta_unread(payload, "picks")   # CronBetaUnreadAppReads step 1: log only
     picks = payload.get("picks", [])
 
@@ -3513,6 +3548,14 @@ def _run_scan(now_et, force: bool) -> int:
         if _wle_payload.get("reason") == "db_unavailable":
             _wle_outage_detail = (
                 "; ".join(_wle_payload.get("errors", [])) or "watchlist/holdings unreadable")
+        elif _wle_payload.get("reason") == "held_unreadable":
+            # WatchlistHeldSetIgnoresBroker v3.1 D6: a holdings row has no readable ticker, so no
+            # Watchlist name can be called (every one is held). NOT a database outage: the lane goes
+            # red through `watchlist_lane_checks.lane_failures` (its own line), the morning email says
+            # so in its amber box, and none of the entry-check logs below apply (no entries).
+            for e in _wle_payload.get("errors", []):
+                _log(f"watchlist-entries engine note: {e}")
+            _held_check_log(_wle_payload, "scan watchlist")
         else:
             for e in _wle_payload.get("errors", []):
                 _log(f"watchlist-entries engine note: {e}")
@@ -3525,6 +3568,7 @@ def _run_scan(now_et, force: bool) -> int:
             _log_watchlist_chart(_wle_payload)   # D1 C2 (G-42): own-chart holds and young passes
             _log_watchlist_d_b(_wle_payload)    # WatchlistLaneCall: new today because the email left it out
             _log_price_lines(_watchlist_price_line(_wle_payload))   # XcheckGrowTodaySize C2
+            _held_check_log(_wle_payload, "scan watchlist")   # WatchlistHeldSetIgnoresBroker B-f
             # Explicit `is None` rather than `or []` so a genuine offline
             # sentinel can never be silently collapsed into "checked, nothing new".
             _wle_entries = _wle_payload.get("entries")
@@ -4082,6 +4126,12 @@ def _run_scan(now_et, force: bool) -> int:
                 _unpriced_kw["scan_reach_line"] = _reach_line
             if top_pick is not None:
                 _unpriced_kw["movers_line"] = cron_reach_lines.MOVERS_LINE
+            # WatchlistHeldSetIgnoresBroker B-f: one footer line per name the picks or Watchlist lane
+            # would have offered that Robinhood alone kept out; forwarded ONLY when there is one, and
+            # only on this email (already being sent). Never in a gate, subject, preview or fingerprint.
+            _held_lines = _held_footer_lines(payload, _wle_payload)
+            if _held_lines:
+                _unpriced_kw["held_footer_lines"] = _held_lines
             # CronSectorClaim: forward which fit leg ran ONLY when the Watchlist payload
             # carries it; a payload without the keys renders as before.
             _wl_kw = {}
@@ -4254,6 +4304,14 @@ def _run_scan(now_et, force: bool) -> int:
     if _journal_fail:
         _log(f"JOURNAL UNREAD — {_journal_fail}")
         failures.append(_journal_fail)
+    # WatchlistHeldSetIgnoresBroker B-b: the set of names already held couldn't be built (the holdings
+    # or journal unread, or a holdings row with no readable ticker): Grow Today held every buy, a failed
+    # lane like the journal hold. A Robinhood leg that couldn't be read is NOT this: the journal set
+    # decides and the log line says so.
+    _held_fail = broker_held.failure_line(payload)
+    if _held_fail:
+        _log(f"HELD SET UNREAD — {_held_fail}")
+        failures.append(_held_fail)
     # Entry-holds Batch A1: the run's S&P 500 trend (one log line) and, when it couldn't be
     # read, a failed lane too (like the macro calendar). A hold is not a failure, and a
     # trend-held day sends no pick / Watchlist email because its lists are empty (Q4).
@@ -4363,6 +4421,7 @@ def _run_intraday(now_et, force: bool) -> int:
     for e in payload.get("errors", []):
         _log(f"engine note: {e}")
     _log(payload.get("net_capital_check") or "net capital source=n/a frame=not computed")
+    _held_check_log(payload, "intraday")   # WatchlistHeldSetIgnoresBroker B-f: log only
     _log_beta_unread(payload, "picks")   # CronBetaUnreadAppReads step 1: log only
     _log_price_lines(_grow_price_line(payload, "intraday"))   # XcheckGrowTodaySize C2: log only
     _news_line = _news_feed_check(payload.get("news_feed"))
@@ -4387,6 +4446,11 @@ def _run_intraday(now_et, force: bool) -> int:
     if _id_journal_fail:
         _log(f"JOURNAL UNREAD — {_id_journal_fail}")
         _id_failures.append(_id_journal_fail)
+    # WatchlistHeldSetIgnoresBroker B-b: an unbuildable held set held every pick: a failed lane too.
+    _id_held_fail = broker_held.failure_line(payload)
+    if _id_held_fail:
+        _log(f"HELD SET UNREAD — {_id_held_fail}")
+        _id_failures.append(_id_held_fail)
     # Entry-holds Batch A1: the run's S&P 500 trend (log line) and an unreadable one is a
     # failed lane, like the macro calendar.
     _id_trend_line = _entry_trend_line(payload)
@@ -4520,6 +4584,11 @@ def _run_intraday(now_et, force: bool) -> int:
             _id_os_line = _owner_sectors_email_line(now_et, candidates=entries)
             if _id_os_line:
                 _id_unpriced_kw["owner_sectors_line"] = _id_os_line
+            # WatchlistHeldSetIgnoresBroker B-f: the held footer (this email is already being sent;
+            # never in the fingerprint above or any send gate); forwarded ONLY when there is a line.
+            _id_held_lines = _held_footer_lines(payload)
+            if _id_held_lines:
+                _id_unpriced_kw["held_footer_lines"] = _id_held_lines
             subject, html = render_intraday_entry_email(
                 entries=entries,
                 spy_drop=spy_drop_pct,

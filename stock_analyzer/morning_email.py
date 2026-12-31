@@ -67,6 +67,12 @@ _UNCHECKED_TRANSITIONS = ("A check the Watchlist needs (yesterday's Ready list, 
                           "is listed this run. " + _GROW_STATES_CALL)
 _UNCHECKED_GROW_UNREAD = ("🏠 Grow Today's holds couldn't be read this run, so no 📋 Watchlist name "
                           "is sized or listed in this email. " + _GROW_STATES_CALL)
+# WatchlistHeldSetIgnoresBroker v3.2 A1b: a holdings row has no readable ticker, so the app can't
+# tell which names are already owned and every Watchlist name is held. Never says "database".
+_UNCHECKED_HELD_UNREADABLE = (
+    "📋 Watchlist: no buy calls today. A row in your holdings has no readable ticker, so the app "
+    "can't tell which names you already own. Fix that row in 📒 Trade Journal; the Watchlist "
+    "decides again on the next run.")
 
 # C5c (owner 2026-12-24, Q-D): the one call for a buy this email lists without a size. Home's day
 # plan is the only sizer of a Watchlist name and of an "other" pick (F-393), so the email says so.
@@ -356,6 +362,8 @@ def unchecked_box(state, names=None, budget_counts: bool = False) -> "tuple[str,
             + ". " + _GROW_STATES_CALL)
     if state in ("crashed", "db_unavailable"):
         return _UNCHECKED_TITLE, _UNCHECKED_FAILED
+    if state == "held_unreadable":
+        return _UNCHECKED_TITLE, _UNCHECKED_HELD_UNREADABLE
     if state == "transitions_unchecked":
         return _UNCHECKED_TITLE, _UNCHECKED_TRANSITIONS
     if state == "grow_unread":
@@ -398,16 +406,24 @@ def leave_out_grow_held(items, gate) -> "tuple[list, list[str]]":
 
 def watchlist_state(wle_payload, crashed: bool) -> str:
     """How the Watchlist compute ended: 'crashed' (it raised, or `crashed`), 'db_unavailable'
-    (the watchlist / holdings read failed), 'transitions_unchecked' (it ran but a check it
-    needs -- yesterday's Ready list, today's sell calls, today's trades -- could not be read,
-    so `still_ready` is None), else 'ok'. Never 'render_crashed': only the cron's render-crash
-    fallback passes that state to `unchecked_box`."""
+    (the watchlist / holdings read failed), 'held_unreadable' (a holdings row has no readable
+    ticker, so every name is held: WatchlistHeldSetIgnoresBroker), 'transitions_unchecked' (it ran
+    but a check it needs -- yesterday's Ready list, today's sell calls, today's trades -- could not
+    be read, so `still_ready` is None), else 'ok'. Never 'render_crashed': only the cron's
+    render-crash fallback passes that state to `unchecked_box`.
+
+    The general guard (v3.2 A1a): a payload whose `entries` is None with ANY non-None `reason` is
+    never 'ok' -- an unknown reason reads 'crashed' (the amber "couldn't run" box), so a future reason
+    fails closed instead of going silent. `entries` None with no reason keeps 'transitions_unchecked'
+    (below); `entries` a list (checked, even empty) with a reason is unchanged."""
     if crashed:
         return "crashed"
     if isinstance(wle_payload, dict) and wle_payload.get("reason") == "db_unavailable":
         return "db_unavailable"
     if not isinstance(wle_payload, dict):
         return "crashed"
+    if wle_payload.get("entries") is None and wle_payload.get("reason") is not None:
+        return "held_unreadable" if wle_payload.get("reason") == "held_unreadable" else "crashed"
     # Only when it also left no entries: a still_ready that failed to build on its own
     # (headless_alert_engine wraps it) just means no Still Ready line -- the newly Ready
     # cards still show, under "ok", so a box never says "no name is listed" above cards.

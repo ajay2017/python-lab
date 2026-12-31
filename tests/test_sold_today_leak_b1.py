@@ -972,7 +972,7 @@ def test_watchlist_readable_journal_is_available_and_the_name_is_called():
 
 
 def test_watchlist_a_known_sell_keeps_the_per_name_path_not_the_hold():
-    sold = pd.DataFrame([{"ticker": SEMIS, "action": "SELL",
+    sold = pd.DataFrame([{"ticker": SEMIS, "action": "SELL", "shares": 1, "price": 10.0,
                           "traded_at": f"{WL_TODAY.isoformat()}T15:00:00+00:00"}])
     r, save, spy = _wle(trades=sold)
     assert spy[0][3]["action"] == "ENTER_NOW"          # captured for grading ...
@@ -1159,7 +1159,9 @@ def test_pin_the_strict_journal_read_precedes_the_run_context_and_is_read_once()
     src = (ROOT / "stock_analyzer" / "headless_alert_engine.py").read_text(encoding="utf-8")
     body = src[src.index("def compute_watchlist_entries"):]
     body = body[:body.index("\ndef _budget_candidate")] if "\ndef _budget_candidate" in body else body
-    i_read = body.index("tickers_sold_on(db.load_trades_or_none()")
+    # WatchlistHeldSetIgnoresBroker B-c: the strict frame is kept (`_wl_trades`) for the held set
+    i_read = body.index("tickers_sold_on(_wl_trades, today)")
+    assert body.index("_wl_trades = db.load_trades_or_none()") < i_read
     i_ctx = body.index("watchlist_run_ctx(")
     assert i_read < i_ctx
     assert body.count("db.load_trades_or_none()") == 1       # read once, strictly

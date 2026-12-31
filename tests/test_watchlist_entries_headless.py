@@ -1209,7 +1209,8 @@ def test_watchlist_entries_failure_never_aborts_the_scan_lane(monkeypatch):
 
 def _sold_today_df(tickers):
     return pd.DataFrame([
-        {"ticker": t, "action": "SELL", "traded_at": f"{TODAY.isoformat()}T15:00:00+00:00"}
+        {"ticker": t, "action": "SELL", "traded_at": f"{TODAY.isoformat()}T15:00:00+00:00",
+         "shares": 1, "price": 10.0}      # WatchlistHeldSetIgnoresBroker: the full journal columns
         for t in tickers
     ])
 
@@ -1226,7 +1227,7 @@ def test_sold_today_name_is_captured_but_not_emailed():
 
 
 def test_a_sale_on_an_earlier_day_does_not_block_today():
-    df = pd.DataFrame([{"ticker": "AAPL", "action": "SELL",
+    df = pd.DataFrame([{"ticker": "AAPL", "action": "SELL", "shares": 1, "price": 10.0,
                         "traded_at": f"{PRIOR_DAY.isoformat()}T15:00:00+00:00"}])
     result = _run_watchlist_entries(watchlist=["AAPL"], trades_df=df)
     assert [c["ticker"] for c in result["entries"]] == ["AAPL"]

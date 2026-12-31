@@ -24,6 +24,8 @@ import pandas as pd
 import pytz
 
 from stock_analyzer import db
+from stock_analyzer import broker_connection
+from stock_analyzer import broker_held   # WatchlistHeldSetIgnoresBroker: the one held-for-buys rule + drift verdict
 from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
 from stock_analyzer import cap_room   # ClusterWeightUncapped C5b: the post-trade sector / group rooms
@@ -1057,10 +1059,18 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         _bsnap = db.load_broker_position_snapshot()
         if _bsnap is not None:
             _bk_trades = ctx.get("trades_df") if ctx.get("trades_read") is not False else None
-            _bk_ex = broker_sync.drift_excuses(_bk_trades, _bsnap.get("captured_at"))
-            _bk_verdict = broker_sync.decide_drift_banner(
-                _bsnap, ctx.get("holdings_df"), datetime.now(_ET), SNAPTRADE_BALANCE_STALE_HOURS,
-                recent_trade_tickers=_bk_ex["certain"], untimed_trade_shares=_bk_ex["untimed"])
+            # WatchlistHeldSetIgnoresBroker B-d: the ONE verdict builder, the same one the buy-side
+            # held set reads (`broker_held.drift_verdict`), so F-323's "Not protected" lines and the
+            # held names can't disagree. One strict cash read and one connection read; no `price_map`
+            # (the protective email prints no dollar impact). Not flagged, it is HEAD's verdict.
+            try:
+                _bk_cash = db.load_account_cash_or_none()
+            except Exception:
+                _bk_cash = None
+            _bk_verdict = broker_held.drift_verdict(
+                _bsnap, ctx.get("holdings_df"), _bk_trades,
+                _broker_connection_verdict(_bsnap), _bk_cash, datetime.now(_ET),
+                SNAPTRADE_BALANCE_STALE_HOURS)
             broker_map = broker_qty_check.ticker_map(_bk_verdict)
     except Exception as _bk_e:   # noqa: BLE001 - fail-safe: not checked, alerts unaffected
         broker_map = None
@@ -1259,6 +1269,84 @@ def _read_trend_state() -> dict:
     return trend_hold.state_from(result, now, cause=cause)
 
 
+def _broker_connection_verdict(snapshot):
+    """The SnapTrade connection verdict the held set and F-323 anchor on
+    (`broker_connection.decide` over the latest status row; an unreadable row is the "unknown"
+    verdict, never flagged). One read per call; never raises."""
+    try:
+        cap = snapshot.get("captured_at") if isinstance(snapshot, dict) else None
+        return broker_connection.decide(
+            db.load_latest_broker_connection_status(), now=datetime.now(_ET),
+            snapshot_captured_at=cap)
+    except Exception:
+        return None
+
+
+def _build_held_for_buys(snapshot, holdings_df, trades_df, cash_rec, today, trades_read, *,
+                         price_map=None, bought_today="__read__"):
+    """WatchlistHeldSetIgnoresBroker: `{"verdict", "tmap", "held", "conn"}` for one run, from the run's
+    ONE snapshot, strict cash row and RAW holdings frame. `held` is `broker_held.held_for_buys`'s dict
+    (held None = an unread input: no new buy is offered). `bought_today` defaults to today's journal BUYs
+    (`daily_budget.buys_on_et_day` over `trades_df`; None when `trades_read` is False, never the lenient
+    empty stand-in). With no snapshot the Robinhood leg is unread and nothing else is read. Never raises."""
+    try:
+        try:
+            tickers = holdings_df["Ticker"].tolist()
+        except Exception:
+            tickers = None
+        rows_unreadable = False
+        if bought_today == "__read__":
+            bought_today = (_daily_budget.buys_on_et_day(trades_df, today)
+                            if trades_read and trades_df is not None else None)
+            # the journal WAS read but a row in it can't be totalled (no readable date, share count
+            # or price): its own cause, never "the journal couldn't be read"
+            rows_unreadable = bool(bought_today is None and trades_read and trades_df is not None)
+        if snapshot is None:
+            return {"verdict": None, "tmap": None, "conn": None,
+                    "held": broker_held.held_for_buys(tickers, bought_today, None, rows_unreadable)}
+        conn = _broker_connection_verdict(snapshot)
+        st = broker_held.held_state(
+            snapshot, holdings_df, trades_df, conn, cash_rec, datetime.now(_ET),
+            SNAPTRADE_BALANCE_STALE_HOURS, holding_tickers=tickers, bought_today=bought_today,
+            price_map=price_map, rows_unreadable=rows_unreadable)
+        return {**st, "conn": conn}
+    except Exception:
+        return {"verdict": None, "tmap": None, "conn": None,
+                "held": broker_held.held_for_buys(None, None, None)}
+
+
+def _held_unread_error(holdings_df, why) -> str:
+    """The engine note for an unreadable held set; for a bad holdings ticker it names the row
+    (its position in the holdings frame, never a value)."""
+    try:
+        if why == broker_held.WHY_BAD_TICKER:
+            rows = [i + 1 for i, t in enumerate(holdings_df["Ticker"].tolist())
+                    if not isinstance(t, str)]
+            if rows:
+                return ("held set unreadable: holdings row " + ", ".join(str(r) for r in rows[:5])
+                        + " has no readable ticker; every new buy is held until it is fixed")
+        return f"held set unreadable ({why}); every new buy is held"
+    except Exception:
+        return "held set unreadable; every new buy is held"
+
+
+def _held_check(bh, candidates, journal_held) -> dict:
+    """The run's held-set record for the cron: `{"names", "lines", "log", "why"}`. `names` are the
+    candidates (the pool the run would have offered with the journal-only held set) the Robinhood leg
+    alone removed; `lines` their footer sentences (`broker_held.email_lines`, in the email only when it
+    is already being sent); `log` the one log line. Never raises."""
+    try:
+        held = bh["held"]
+        names = broker_held.email_names(candidates, held, journal_held)
+        lines = broker_held.email_lines(
+            names, bh.get("tmap"), positions_as_of=broker_held.footer_as_of(bh.get("verdict")))
+        return {"names": names, "lines": lines,
+                "log": broker_held.log_line(held, bh.get("verdict"), bh.get("conn")),
+                "why": held.get("why")}
+    except Exception:
+        return {"names": [], "lines": [], "log": "held for buys: unread (check_failed)", "why": None}
+
+
 def compute_morning_picks(today: date | None = None, scanner_results=None,
                            ctx: dict | None = None) -> dict:
     """Return {"picks": [...new_picks...], "built_at": <ET iso>, "errors": [...]}.
@@ -1331,13 +1419,54 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # below) miss it entirely and email a sibling fund as a new buy while the
     # original is still genuinely held. app.py's own held_tickers (~line 4608)
     # is built the same way, from the raw holdings frame, for the same reason.
-    held_set = {
+    # WatchlistHeldSetIgnoresBroker B-a: the held set is the JOURNAL's holdings + today's logged buys
+    # + the names Robinhood holds that the journal doesn't (an unlogged buy), from the ONE drift
+    # verdict F-323's "Not protected" line reads (`broker_held`). Every read it needs (the snapshot,
+    # the price map, the strict cash row, the connection verdict) is made ONCE here and reused below
+    # (net capital, the drift banner). A Robinhood leg that can't be read leaves the journal set
+    # (Q3 a, an accepted failed read: the cron log line says so); an unreadable holdings frame or
+    # journal HOLDS every new buy (`held_unread`, no pick offered).
+    _bsnap = None
+    try:
+        _bsnap = db.load_broker_position_snapshot()
+    except Exception:
+        _bsnap = None
+    try:
+        _price_map = (
+            dict(zip(port_df["Ticker"], port_df["Price"]))
+            if not port_df.empty and "Ticker" in port_df.columns and "Price" in port_df.columns
+            else {}
+        )
+    except Exception:
+        _price_map = {}
+    _f255_raw = None
+    try:
+        # AccountCashTwoState: the strict read, once per run (None = couldn't read). The net-capital
+        # block below reuses it; the connection anchor reads its `broker_as_of` stamp.
+        _f255_raw = db.load_account_cash_or_none()
+    except Exception:
+        _f255_raw = None
+    _bh_trades_read = ctx.get("trades_read") is not False
+    _bh = _build_held_for_buys(
+        _bsnap, holdings_df, ctx.get("trades_df") if _bh_trades_read else None,
+        _f255_raw, today, _bh_trades_read, price_map=_price_map)
+    _raw_held = {
         str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()
     }
+    if _bh["held"]["held"] is None:
+        errors.append(_held_unread_error(holdings_df, _bh["held"]["why"]))
+    # a None held (unread inputs) holds the whole day: the candidate pool and the ETF screen then
+    # read the raw holdings (what they always read); `held_unread` below holds every entry
+    held_set = set(_bh["held"]["held"]) if _bh["held"]["held"] is not None else _raw_held
     try:
         rfr = fetch_risk_free_rate()
     except Exception:
         rfr = 0.045
+    try:
+        _journal_pool = (scanner_results[~scanner_results["Ticker"].str.upper().isin(_raw_held)]
+                         .head(GROW_CANDIDATE_POOL)["Ticker"].tolist())
+    except Exception:
+        _journal_pool = []
     try:
         _top = (scanner_results[~scanner_results["Ticker"].str.upper().isin(held_set)]
                 .head(GROW_CANDIDATE_POOL)["Ticker"].tolist())
@@ -1398,23 +1527,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     except Exception:
         group_read = group_cap_surfaces._unread_read()
 
-    # U7 C4: Robinhood's own positions snapshot and the price map the book was
-    # valued at, read ONCE here (hoisted from the drift block below) so the
-    # net-capital check and the drift verdict see the same snapshot. Each read
-    # has its own try: a failure is None / {} (= not checked), never a crash.
-    _bsnap = None
-    try:
-        _bsnap = db.load_broker_position_snapshot()
-    except Exception:
-        _bsnap = None
-    try:
-        _price_map = (
-            dict(zip(port_df["Ticker"], port_df["Price"]))
-            if not port_df.empty and "Ticker" in port_df.columns and "Price" in port_df.columns
-            else {}
-        )
-    except Exception:
-        _price_map = {}
+    # U7 C4: Robinhood's own positions snapshot and the price map the book was valued at are read
+    # ONCE per run, so the held set, the net-capital check and the drift verdict see the same
+    # snapshot. WatchlistHeldSetIgnoresBroker B-a hoisted those reads (and the strict cash read)
+    # above the held set, where they are made with their own try each: a failure is None / {}
+    # (= not checked), never a crash.
 
     # F-255: resolve the SEPARATE net-capital sizing cap the same way the app
     # does, so the emailed buy-list respects it too, not just the interactive
@@ -1434,7 +1551,6 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         # AccountCashTwoState: the strict read. None = couldn't read: the basis stays
         # "unknown" (the budget withholds) instead of resolving as "unlevered" and sizing on an
         # unlevered basis. {} = read fine, no cash set: no record, unlevered, as before.
-        _f255_raw = db.load_account_cash_or_none()
         if _account_cash_state.state(_f255_raw) != _account_cash_state.UNREAD:
             _f255_acct = _f255_raw if _f255_raw else None
             _j_net, _j_state = _margin_mod.resolve_net_capital(
@@ -1459,11 +1575,20 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # offline) resolves to None, which _grow_today treats as a clean no-op —
     # this lane must never fail the whole morning-picks computation.
     etf_candidates_for_grow: "list | None" = None
+    _etf_journal_names: list = []   # B-a: the funds the journal-only held set would have offered
     try:
         from stock_analyzer.reference_data import resolve_universe_or_none
         from stock_analyzer import etf_candidates as _etf_candidates_mod
         _etf_registry_payload, _, _etf_registry_err = resolve_universe_or_none("etf_registry")
         _etf_resolved = _etf_candidates_mod.resolve_etf_candidates(_etf_registry_payload, held_set)
+        try:
+            _etf_jc = _etf_candidates_mod.resolve_etf_candidates(_etf_registry_payload, _raw_held)
+            _etf_journal_names = [
+                str(_jc.get("ticker", "")).strip().upper()
+                for _jc in (_etf_jc if isinstance(_etf_jc, list) else [])
+                if _jc.get("kind") != "held_group"]
+        except Exception:
+            _etf_journal_names = []
         if _etf_resolved:
             etf_candidates_for_grow = []
             for _ec in _etf_resolved:
@@ -1556,6 +1681,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             split_flagged=(ctx.get("split_flagged")
                            if isinstance(ctx.get("split_flagged"), set) else None),
             price_check_for=_price_rdr,
+            # WatchlistHeldSetIgnoresBroker B-b: the full held set (the journal's RAW holdings, priced
+            # or not, today's logged buys, Robinhood-only names). None = unread: Grow Today holds every
+            # entry (`held_unread`, after `trades_unread`).
+            held_extra=_bh["held"]["held"],
+            held_unread=(_bh["held"]["why"] if _bh["held"]["held"] is None else None),
         )
     except Exception as e:
         return {"picks": [], "built_at": built_at,
@@ -1586,20 +1716,12 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     book_drift = None
     try:
         if _bsnap is not None:
-            # RecTime C4: certain-after tickers excuse drift outright; tickers
-            # with only no-fill-time rows excuse it on an exact-shares match.
-            _drift_ex = broker_sync.drift_excuses(
-                ctx.get("trades_df"), _bsnap.get("captured_at")
-            )
-            book_drift = broker_sync.decide_drift_banner(
-                _bsnap,
-                ctx.get("holdings_df"),   # RAW frame — see _build_context's comment on why
-                datetime.now(_ET),
-                SNAPTRADE_BALANCE_STALE_HOURS,
-                price_map=_price_map,
-                recent_trade_tickers=_drift_ex["certain"],
-                untimed_trade_shares=_drift_ex["untimed"],
-            )
+            # WatchlistHeldSetIgnoresBroker B-a: the SAME verdict the held set read above
+            # (`broker_held.drift_verdict` over the RAW holdings frame, `price_map` passed through, one
+            # snapshot read per run). RecTime C4 excusals (certain-after tickers outright, no-fill-time
+            # rows on an exact-shares match) are its own; a flagged SnapTrade connection anchors on the
+            # primary account's stamp instead of `captured_at`.
+            book_drift = _bh["verdict"]
     except Exception:
         book_drift = None
 
@@ -1702,6 +1824,10 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         fixed_trim = None
     return {"picks": grow.get("new_picks", []) or [], "built_at": built_at,
             "errors": errors, "diag": diag, "book_drift": book_drift,
+            # WatchlistHeldSetIgnoresBroker B-f: the held-set log line and the email footer lines
+            # (only the Robinhood-only names this run's candidate pool would have offered).
+            "held_check": _held_check(
+                _bh, _journal_pool + _etf_journal_names, _raw_held),
             "macro_coverage": macro_coverage,
             "fixed_trim": fixed_trim,
             # Daily new-position budget basis inputs (see run_daily_budget).
@@ -2061,10 +2187,27 @@ def compute_watchlist_entries(
                 "enter_now_capture_error": None, "beta_unread_why": None,
                 "held_ready": None, "unbuilt": None,   # D1 C5
                 "portfolio_beta": None}
-    held_set = (
-        {str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()}
-        if not holdings_df.empty and "Ticker" in holdings_df.columns else set()
+    _wl_tickers = (
+        holdings_df["Ticker"].tolist()
+        if not holdings_df.empty and "Ticker" in holdings_df.columns else []
     )
+    _wl_raw_held = {str(t).strip().upper() for t in _wl_tickers if str(t).strip()}
+    # WatchlistHeldSetIgnoresBroker B-c / v3.1 D6: a holdings row with no readable ticker means the
+    # app can't tell which names it already holds, so EVERY Watchlist name is held until the row is
+    # fixed. A distinct reason (never `db_unavailable`: the database is fine), the same None-valued
+    # keys as the holdings-failure return so every consumer reads "couldn't build".
+    if broker_held.held_for_buys(_wl_tickers, {}, None)["why"] == broker_held.WHY_BAD_TICKER:
+        errors.append(broker_held.watchlist_error(broker_held.WHY_BAD_TICKER))
+        return {"entries": None, "built_at": built_at, "errors": errors,
+                "reason": "held_unreadable", "gate_degraded": False,
+                "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
+                "trend_held": None, "scanner_go_ready": None, "asset_types": None,
+                "enter_now_capture_error": None, "beta_unread_why": None,
+                "held_ready": None, "unbuilt": None,
+                "portfolio_beta": None,
+                "held_check": {"names": [], "lines": [],
+                               "log": "held for buys: unread (bad_ticker)",
+                               "why": broker_held.WHY_BAD_TICKER}}
 
     # Portfolio-fit context (sector weight + beta) for the gate — best-effort.
     # Reuses the SAME _build_context prep every other headless computation
@@ -2157,8 +2300,10 @@ def compute_watchlist_entries(
     # `trades_read`) so the card, the Watchlist page and the email footer say why,
     # and the name is not captured as an enter_now call (QB1).
     sold_today: "set | None"
+    _wl_trades = None   # the STRICT frame (None = unread), kept for the held set below
     try:
-        sold_today = tickers_sold_on(db.load_trades_or_none(), today)
+        _wl_trades = db.load_trades_or_none()
+        sold_today = tickers_sold_on(_wl_trades, today)
     except Exception as e:
         sold_today = None
         errors.append(f"trades lookup failed: {e}")
@@ -2166,6 +2311,37 @@ def compute_watchlist_entries(
         errors.append("trades unavailable — cannot verify sold-today status, "
                       "suppressing all entries")
     _trades_read = sold_today is not None
+
+    # WatchlistHeldSetIgnoresBroker B-c: the held set = the journal's RAW holdings + today's logged
+    # buys + the names Robinhood holds that the journal doesn't (the ONE drift verdict F-323 reads,
+    # `broker_held`). The snapshot and the strict cash row are read ONCE here and reused by the
+    # net-capital block below. An unread Robinhood leg leaves the journal set (accepted failed read;
+    # the cron log line says so); unread trades hold every name already (`_trades_read`), and the
+    # capture tags then use holdings + Robinhood (`held_known`), tags only.
+    _wl_bsnap = None
+    try:
+        _wl_bsnap = db.load_broker_position_snapshot()
+    except Exception:
+        _wl_bsnap = None
+    _wl_raw = None
+    try:
+        _wl_raw = db.load_account_cash_or_none()
+    except Exception:
+        _wl_raw = None
+    _wlb = _build_held_for_buys(_wl_bsnap, holdings_df, _wl_trades if _trades_read else None,
+                                _wl_raw, today, _trades_read)
+    if _trades_read and _wlb["held"]["held"] is None:
+        # the journal read but today's logged buys couldn't be totalled (a BUY row with no valid
+        # price or time): the set of names bought today is unknown, so it is the unread-journal
+        # case (every name held `trades_unread`, the lane red), never "nothing bought today"
+        _trades_read = False
+        sold_today = None
+        errors.append(broker_held.watchlist_error(_wlb["held"]["why"]))
+    if _wlb["held"]["held"] is not None:
+        held_set = set(_wlb["held"]["held"])
+    else:
+        held_set = set(broker_held.held_known(
+            _wl_tickers, broker_held.robinhood_only(_wlb["tmap"])) or _wl_raw_held)
 
     # ── Shared new-entry check: ONE per-run context (tone + macro map) ──────
     # Same pure helpers the 📋 Watchlist page calls (resolve_tone_state /
@@ -2594,9 +2770,9 @@ def compute_watchlist_entries(
         _wl_acct = None
         _wl_j_net, _wl_j_state = None, "unknown"
         try:
-            # AccountCashTwoState: strict read, as in compute_morning_picks. None = couldn't
-            # read -> basis "unknown" (never "unlevered"); {} = no cash set -> unlevered.
-            _wl_raw = db.load_account_cash_or_none()
+            # AccountCashTwoState: strict read (made once above, for the held set), as in
+            # compute_morning_picks. None = couldn't read -> basis "unknown" (never "unlevered");
+            # {} = no cash set -> unlevered.
             if _account_cash_state.state(_wl_raw) != _account_cash_state.UNREAD:
                 _wl_acct = _wl_raw if _wl_raw else None
                 _wl_j_net, _wl_j_state = _margin_mod.resolve_net_capital(
@@ -2604,10 +2780,6 @@ def compute_watchlist_entries(
                 )
         except Exception:
             _wl_j_net, _wl_j_state = None, "unknown"
-        try:
-            _wl_bsnap = db.load_broker_position_snapshot()
-        except Exception:
-            _wl_bsnap = None
         try:
             _wl_prices = (
                 dict(zip(port_df["Ticker"], port_df["Price"]))
@@ -2911,6 +3083,10 @@ def compute_watchlist_entries(
         # D1 C5 (Q2 b), additive, display only: the held Ready cards the morning email lists and the
         # names whose bundle / card couldn't be built. None = could not be known; [] = none.
         "held_ready": _held_ready, "unbuilt": _unbuilt_ok,
+        # WatchlistHeldSetIgnoresBroker B-c / B-f: the held-set log line and the email footer lines
+        # for the ENTER_NOW names this run's Robinhood leg alone kept out (`qualifying` minus the
+        # journal's own holdings and today's buys). Display only: no send gate, size or capture.
+        "held_check": _held_check(_wlb, [str(c.get("ticker", "")) for c in qualifying], _wl_raw_held),
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,
         # ClusterWeightUncapped C3, additive: the run's group read ({"state", "reason",

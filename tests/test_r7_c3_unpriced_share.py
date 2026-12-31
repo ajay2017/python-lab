@@ -518,7 +518,8 @@ def _cron_ctx(port_risk, rows, pdf):
     return {
         "ok": True, "errors": [], "port_df": pdf, "held_data": {"AAA": {}, "BBB": {}},
         "fragility": None, "spy_6mo": None, "spy_1y": None, "vix": None,
-        "holdings_df": pd.DataFrame(rows), "trades_df": None, "port_risk": port_risk,
+        "holdings_df": pd.DataFrame(rows), "trades_df": pd.DataFrame(), "trades_read": True,
+        "port_risk": port_risk,
     }
 
 

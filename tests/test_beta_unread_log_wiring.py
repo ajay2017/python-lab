@@ -26,8 +26,9 @@ def test_both_engine_payloads_carry_the_key():
     wl_src = inspect.getsource(hae.compute_watchlist_entries)
     assert '"beta_unread_why": _beta_unread_why' in picks_src
     assert '"beta_unread_why": _beta_unread_why' in wl_src
-    # the three early returns of the Watchlist payload carry it as None
-    assert wl_src.count('"beta_unread_why": None') == 3
+    # the four early returns of the Watchlist payload carry it as None (WatchlistHeldSetIgnoresBroker
+    # added the `held_unreadable` return: same None-valued keys as the other couldn't-build returns)
+    assert wl_src.count('"beta_unread_why": None') == 4
     assert "_beta_read_cause.why(" in picks_src and "_beta_read_cause.why(" in wl_src
 
 

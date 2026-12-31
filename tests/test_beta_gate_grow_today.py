@@ -531,7 +531,7 @@ def _cron_ctx(port_risk):
         "ok": True, "errors": [], "port_df": port_df,
         "held_data": {"AAPL": {}}, "fragility": None, "spy_6mo": None, "spy_1y": None,
         "vix": None, "holdings_df": pd.DataFrame({"Ticker": ["AAPL"]}),
-        "trades_df": None, "port_risk": port_risk,
+        "trades_df": pd.DataFrame(), "trades_read": True, "port_risk": port_risk,
     }
 
 

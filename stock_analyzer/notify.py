@@ -1032,6 +1032,17 @@ _UNPRICED_BOX_TITLE = "⚠️ Sector weights may read low this run"
 _OWNER_SECTORS_BOX_TITLE = "⚠️ Your own sector settings weren't read this run"
 
 
+def _held_footer_html(lines: "list[str] | None") -> str:
+    """WatchlistHeldSetIgnoresBroker B-f: one footer line per name a lane would have offered that
+    Robinhood alone kept out ("Not a new buy: X. Robinhood showed ..."), plain text escaped here.
+    It rides only on an email already being sent: never part of a send gate, a subject, a preview or
+    a fingerprint. None / [] / non-strings render nothing."""
+    out = "".join(
+        f'<div style="margin-top:6px">{_html.escape(str(ln))}</div>'
+        for ln in (lines or []) if isinstance(ln, str) and ln.strip())
+    return out
+
+
 def _owner_sectors_box(line: "str | None") -> str:
     """The amber box for `owner_sectors_line`, or "" when there is no line (None / blank)."""
     if not line or not str(line).strip():
@@ -1077,6 +1088,7 @@ def render_daily_action_email(
     exit_note: "str | None" = None,
     slot_time: "str | None" = None,
     watchlist_held: "list[dict] | None" = None,
+    held_footer_lines: "list[str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1167,6 +1179,11 @@ def render_daily_action_email(
     pointer to 🏠 Grow Today: never a buy card's order, R:R, wash or chart lines. Display only: they are no
     part of the subject, the preview, the dedup or any send decision. None / [] (the default) renders
     exactly as before.
+    `held_footer_lines` (WatchlistHeldSetIgnoresBroker B-f): `broker_held.email_lines`, one plain-text
+    sentence per name the top pick's pool or the Watchlist lane would have offered that Robinhood alone
+    kept out ("Not a new buy: X. Robinhood showed ..."). Printed in the footer of an email that is
+    already being sent; never part of the subject, the preview, the dedup or any send decision. None /
+    [] (the default) renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1523,7 +1540,7 @@ def render_daily_action_email(
         {other_html}
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
-          {_footer_lead} {_exit_source} open the app for full context.{_entry_footer_html}
+          {_footer_lead} {_exit_source} open the app for full context.{_entry_footer_html}{_held_footer_html(held_footer_lines)}
         </div>
         {_budget_save_failed_footer(budget)}
       </div>
@@ -1542,6 +1559,7 @@ def render_intraday_entry_email(
     book_unpriced_line: "str | None" = None,
     wash_notes: "dict[str, str] | None" = None,
     owner_sectors_line: "str | None" = None,
+    held_footer_lines: "list[str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the intraday pullback entry-window email.
 
@@ -1562,6 +1580,9 @@ def render_intraday_entry_email(
     `owner_sectors_line` (SectorSetInApp, U2): the same one amber box as in the morning email
     (`sector_coverage.failed_read_notice`, plain text, escaped here); None / blank renders
     nothing.
+    `held_footer_lines` (WatchlistHeldSetIgnoresBroker B-f): the same footer sentences as the morning
+    email (`broker_held.email_lines`); printed in the footer of this already-sent email, never part of
+    the subject or the dedup fingerprint. None / [] renders exactly as before.
     """
     n = len(entries)
     top = entries[0]
@@ -1687,7 +1708,7 @@ def render_intraday_entry_email(
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
           These names passed today's buy checks (composite score, market tone, sector cap,
           macro events, news, earnings, portfolio beta) and are still above each pick's stop.
-          The intraday dip may offer a better entry price than the morning scan's open.
+          The intraday dip may offer a better entry price than the morning scan's open.{_held_footer_html(held_footer_lines)}
         </div>
       </div>
     """)

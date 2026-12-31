@@ -683,7 +683,7 @@ def _cron_ctx(held_tickers):
         "vix": None,
         "holdings_df": pd.DataFrame([{"Ticker": t, "Shares": 1.0, "Avg Cost ($)": 10.0}
                                      for t in held_tickers]),
-        "trades_df": None, "port_risk": {"beta": 1.0},
+        "trades_df": pd.DataFrame(), "trades_read": True, "port_risk": {"beta": 1.0},
     }
 
 

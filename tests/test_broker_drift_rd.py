@@ -401,15 +401,21 @@ def test_decide_drift_banner_takes_the_untimed_kwarg():
 
 
 def test_headless_engine_passes_both_kwargs_from_one_drift_excuses_call():
+    # WatchlistHeldSetIgnoresBroker: the engine's verdict comes from `broker_held.drift_verdict`
+    # (the one builder, B1+B2), which makes the decide_drift_banner call with both kwargs; the
+    # engine itself no longer calls decide_drift_banner / drift_excuses.
     src = (_ROOT / "stock_analyzer" / "headless_alert_engine.py").read_text(
         encoding="utf-8")
     tree = ast.parse(src)
-    decides = _calls(tree, "decide_drift_banner")
-    assert decides, "headless engine no longer calls decide_drift_banner"
+    assert not _calls(tree, "decide_drift_banner") and not _calls(tree, "drift_excuses")
+    assert not _calls(tree, "tickers_traded_since")
+    assert _calls(tree, "drift_verdict"), "headless engine no longer reads broker_held.drift_verdict"
+    bh_tree = ast.parse((_ROOT / "stock_analyzer" / "broker_held.py").read_text(encoding="utf-8"))
+    decides = _calls(bh_tree, "decide_drift_banner")
+    assert decides, "broker_held no longer calls decide_drift_banner"
     for c in decides:
         assert {"recent_trade_tickers", "untimed_trade_shares"} <= _kw(c)
-    assert len(_calls(tree, "drift_excuses")) == len(decides)
-    assert not _calls(tree, "tickers_traded_since")
+    assert len(_calls(bh_tree, "drift_excuses")) >= 1
 
 
 def test_app_home_passes_the_untimed_kwarg_and_the_renderer_reads_it():

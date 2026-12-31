@@ -252,6 +252,9 @@ def _morning(trend_fn, brief=None, extra_ctx=None):
         "port_df": pd.DataFrame({"Ticker": ["AAPL"], "Market Value": [1000.0]}),
         "held_data": {"AAPL": {}}, "fragility": None, "spy_6mo": None,
         "spy_1y": None, "vix": None, "holdings_df": pd.DataFrame({"Ticker": ["AAPL"]}),
+        # WatchlistHeldSetIgnoresBroker: the held set reads today's journal buys; a real ctx always
+        # carries the (strict, readable) frame
+        "trades_df": pd.DataFrame(), "trades_read": True,
     }
     ctx.update(extra_ctx or {})
     scanner = pd.DataFrame([{"Ticker": "NVDA", "Score": 90.0, "Price": 100.0, "Signal": "Buy",

@@ -150,6 +150,7 @@ from stock_analyzer import market_time as _market_time
 from stock_analyzer import scan_freshness
 from stock_analyzer import tone_freshness
 from stock_analyzer import macro_read
+from stock_analyzer import broker_held   # WatchlistHeldSetIgnoresBroker: the held-for-buys hold
 from stock_analyzer import journal_read
 from stock_analyzer import trend_hold
 from stock_analyzer import group_cap_surfaces   # ClusterWeightUncapped C2a: the correlated-group cap, a final pass after the trend hold
@@ -963,6 +964,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 scan_state: dict | None = None,
                 macro_unread: bool = False,
                 trades_unread: bool = False,
+                held_extra: "set | frozenset | None" = None,
+                held_unread: "str | None" = None,
                 corr_gate_wired: bool = False,
                 risk_off_held: set | None = None,
                 trim_held: "set | frozenset | None" = None,
@@ -993,6 +996,17 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          macro hold and before the not-today hold. The default
                          False changes nothing; `build_daily_briefing` is the one
                          production caller.
+    held_extra: WatchlistHeldSetIgnoresBroker B-b. The full set of names held for NEW buys (the
+                         journal's RAW holdings, priced or not, today's logged buys, and the names
+                         Robinhood holds that the journal doesn't: `broker_held.held_for_buys`). Joined
+                         into this function's held set at the ONE place it is built, so a new pick, a
+                         mover, a lead and an ETF pick never name one of them. Adds and held-news read
+                         `port_df` and are unchanged. None (the default) changes nothing.
+    held_unread: WatchlistHeldSetIgnoresBroker B-b. The reason that set couldn't be built
+                         ("holdings_unread" / "bad_ticker" / "trades_unread", `broker_held.WHY_*`):
+                         the day is held whole (`entry_hold.check == "held_unread"`) after the
+                         trades_unread hold and before the not-today hold. None (the default) changes
+                         nothing.
     risk_off_held: RiskOffCompoundsAcrossSessions C2. Tickers whose next risk-off trim is held
                          across sessions (`risk_off_pace.pace`): no card today, but no new pick or
                          add either (`_act_blocked`, and an add's CARD pause labelled
@@ -1177,6 +1191,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     lead_secs   = market_context.get("leading_sectors", [])
     lead_names  = {ls.get("sector", "") for ls in lead_secs}
     held_tickers = _held_tickers(port_df)
+    if held_extra is not None:
+        # B-b: the names held for a NEW buy that the priced book doesn't list (an unpriced holding,
+        # today's logged buys, a Robinhood-only name). Upper-cased like the scanner / candidate names.
+        held_tickers = held_tickers | {str(t).strip().upper() for t in held_extra if str(t).strip()}
 
     # ── Cross-reference the Brief to block conflicting picks ──────────────────
     # Any ticker already flagged ANYWHERE in today's Brief (act_today OR
@@ -1734,6 +1752,13 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # -> trades_unread -> tone_not_today.
     if trades_unread:
         _entry_hold = journal_read.grow_hold(tone_hold=_entry_hold)
+        return _entry_hold_return()
+
+    # WatchlistHeldSetIgnoresBroker B-b: a held set that couldn't be built (the holdings or the
+    # journal unread, or a holdings row with no readable ticker) can't say which names are already
+    # held, so it holds the whole day too. Order: ... -> trades_unread -> held_unread -> tone_not_today.
+    if held_unread:
+        _entry_hold = broker_held.grow_hold(held_unread, tone_hold=_entry_hold)
         return _entry_hold_return()
 
     if _entry_hold is not None:
@@ -5976,6 +6001,8 @@ def build_daily_briefing(
     beta_fit: dict | None = None,
     scan_state: dict | None = None,
     trades_unread: bool = False,
+    held_extra: "set | frozenset | None" = None,
+    held_unread: "str | None" = None,
     split_flagged: set | None = None,
     trend_state: dict | None = None,
     corr_gate_wired: bool = False,
@@ -6065,6 +6092,11 @@ def build_daily_briefing(
                      can't be parsed (`sold_today.tickers_sold_on` returns None) is
                      treated as unread too. `trades_df=None` with `trades_unread=False`
                      (every caller before C5 and the tests) changes nothing.
+    held_extra / held_unread: optional (WatchlistHeldSetIgnoresBroker B-b), passed to
+                     `_grow_today` (see there): the full held-for-new-buys set (journal holdings,
+                     today's logged buys, Robinhood-only names), or the reason it couldn't be built
+                     (Grow Today then holds the whole day). Both None (every caller before this
+                     build and the tests) changes nothing.
 
     split_flagged:   optional (sell-cards Batch 3, SplitFlagApp) tickers whose stored
                      cost basis is unreliable (an unaccounted stock split that 🏠 Home's
@@ -6446,6 +6478,8 @@ def build_daily_briefing(
                          earnings_lookup=earnings_lookup, macro_events=macro_events,
                          macro_unread=macro_read.events_unread(macro_events),
                          trades_unread=_trades_unread,
+                         held_extra=held_extra,
+                         held_unread=held_unread,
                          deterioration=deterioration,
                          movers=movers,
                          winner_profile=winner_profile,

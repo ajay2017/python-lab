@@ -22,6 +22,9 @@ payload:
     failed, yesterday's allocations couldn't be read (the D-B diff then read every prior name as
     seen), or today's tagging itself failed (every captured row reads grow_unread, so tomorrow may
     re-announce them). None of these marks `entries_unchecked` or changes the run record's state.
+  - `reason` (WatchlistHeldSetIgnoresBroker A1c): `held_unreadable` (a holdings row has no readable
+    ticker) or any other non-None reason with `entries` None but `db_unavailable` (the cron's own
+    outage path): one failure line, so the lane is red.
   - `held_ready` (D1 C5): None with the key present while every suppressing read worked = the engine's
     held-name listing itself raised; the email lists "no decision" for those names.
 `velocity_failure` -- premarket lane's acceleration check over WATCH names.
@@ -50,6 +53,21 @@ def lane_failures(wle_payload, crashed: bool) -> list[str]:
         if crashed or not isinstance(wle_payload, dict):
             return []
         out: list[str] = []
+        # WatchlistHeldSetIgnoresBroker v3.2 A1c: a payload with no entries and a reason that is
+        # not a database outage is a failed lane, in the same place and shape as the lines below.
+        # `held_unreadable` (a holdings row has no readable ticker) has its own wording, never
+        # "database"; any other reason gets the generic line (an unknown future reason must not
+        # go quiet while the email's amber box says the Watchlist couldn't run).
+        reason = wle_payload.get("reason")
+        if wle_payload.get("entries") is None and reason is not None and reason != "db_unavailable":
+            if reason == "held_unreadable":
+                out.append("watchlist_held_unreadable -- Watchlist held: a holdings row has no "
+                           "readable ticker, so the app can't tell which names you already hold. "
+                           "Fix that row in 📒 Trade Journal.")
+            else:
+                out.append(f"watchlist_unchecked_reason -- the Watchlist ended with reason "
+                           f"{str(reason)[:_CRASH_MSG_MAX]!r} and no entries; no Watchlist name "
+                           "is listed this run")
         unchecked = wle_payload.get("entries_unchecked")
         n = wle_payload.get("n_ready_new")
         if (isinstance(unchecked, list) and unchecked

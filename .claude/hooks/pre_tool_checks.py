@@ -2018,6 +2018,12 @@ _GATE_FILES = {
     # decision" when it can't be read); a wrong call states "no sale" beside a sale, or sizes one
     # from a stale book.
     "stock_analyzer/macro_protect_relay.py",
+    # WatchlistHeldSetIgnoresBroker B1+B2 (2026-12-31, c:/tmp/planner_1230/whsib_spec_v3.md +
+    # v3_1 + v3_2_lead): decides which names count as already held for a new-buy call (journal
+    # holdings + today's logged buys + Robinhood-only names) and the one drift verdict the
+    # protective email reads; a wrong call offers a sized new buy on a name already owned, or
+    # hides a real "Not protected" name.
+    "stock_analyzer/broker_held.py",
     # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
     # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
     # name Grow holds today, or holds one Grow does not.

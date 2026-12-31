@@ -474,7 +474,7 @@ def test_a_payload_from_the_engine_builds_an_ok_record():
 def test_the_engine_source_carries_the_keys():
     src = inspect.getsource(hae.compute_watchlist_entries)
     assert '"trend_held": _trend_held' in src and '"scanner_go_ready": _scanner_go_ready' in src
-    assert src.count('"trend_held": None') == 2 and src.count('"trend_held": []') == 1
+    assert src.count('"trend_held": None') == 3 and src.count('"trend_held": []') == 1
 
 
 # ═════════════════════ the cron wiring ═════════════════════════════════════════

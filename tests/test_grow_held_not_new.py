@@ -398,7 +398,7 @@ def _tags(result):
 def test_the_engine_tags_every_eligibility_class():
     held = [{"Ticker": "HELD", "Shares": 10, "Avg Cost ($)": 50.0}]
     names = ["HELD", "GO", "PROT", "SOLD", "VETO", "ABST", "CLEAR"]
-    sold = pd.DataFrame([{"ticker": "SOLD", "action": "SELL",
+    sold = pd.DataFrame([{"ticker": "SOLD", "action": "SELL", "shares": 1, "price": 10.0,
                           "traded_at": f"{TODAY.isoformat()}T15:00:00+00:00"}])
     r = _run_watchlist_entries(
         watchlist=names, held_rows=held, scanner_go_tickers={"GO"},
@@ -549,7 +549,7 @@ def test_T14_a_sell_dated_d_minus_1_and_logged_on_d_before_the_scan_stays_seen()
 
 
 def test_T14_a_sell_on_d_before_the_scan_is_sold_today():
-    sold = pd.DataFrame([{"ticker": "NVDA", "action": "SELL",
+    sold = pd.DataFrame([{"ticker": "NVDA", "action": "SELL", "shares": 1, "price": 10.0,
                           "traded_at": f"{TODAY.isoformat()}T13:00:00+00:00"}])
     r = _run_watchlist_entries(watchlist=["NVDA"], prior_df=pd.DataFrame(), prior_allocs={},
                                trades_df=sold)

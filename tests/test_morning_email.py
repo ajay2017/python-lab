@@ -376,9 +376,14 @@ def test_watchlist_state_still_ready_none_with_entries_is_ok_not_unchecked():
     assert me.watchlist_state(dict(wl, entries=None), False) == "transitions_unchecked"
 
 
-def test_watchlist_state_still_ready_none_with_a_non_outage_reason_is_ok():
-    """Spec: 'transitions_unchecked' needs BOTH still_ready None and no reason."""
-    assert me.watchlist_state({"still_ready": None, "reason": "other"}, False) == "ok"
+def test_watchlist_state_still_ready_none_with_a_non_outage_reason_is_crashed():
+    """INTENDED CHANGE (WatchlistHeldSetIgnoresBroker v3.2 A1a, named in the commit body): this pin
+    used to read "ok" for `{"still_ready": None, "reason": "other"}`. A payload with NO `entries` and a
+    non-None reason must never read "ok" (the amber box would stay silent about an unknown reason), so
+    it now reads "crashed", the box that says the Watchlist couldn't run. `transitions_unchecked` still
+    needs BOTH still_ready None and no reason (the test above); a reason with `entries` a list is
+    unchanged (the tests below)."""
+    assert me.watchlist_state({"still_ready": None, "reason": "other"}, False) == "crashed"
 
 
 # ── cron helpers: sell_tickers / buy_rows / sizes_shown / new_tags ────────────
