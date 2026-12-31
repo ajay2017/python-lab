@@ -613,6 +613,10 @@ the user acted on it):
     -- 5-minute TTL cache with zero history).
     -- Until table created: load returns None, save no-ops; the banner renders
     -- exactly as it does today, with no trend annotation.
+    -- ESDP O4 F10: primary_pc / other_pc (each source's prior close) and measured_at (when the
+    -- reading was taken) let the stop-dispute lag read say WHICH side lagged; the write is
+    -- phase-aware (stock_analyzer/xcheck_history_write.py). Existing DBs:
+    -- docs/sql/price-xcheck-history-prev-closes.sql; without it the save strips the three columns.
     create table if not exists public.price_xcheck_history (
         ticker           text        NOT NULL,
         check_date       text        NOT NULL,
@@ -622,8 +626,15 @@ the user acted on it):
         live_gap_pct     numeric,
         ok               boolean     NOT NULL,
         created_at       timestamptz DEFAULT now(),
+        primary_pc       numeric,
+        other_pc         numeric,
+        measured_at      timestamptz,
         PRIMARY KEY (ticker, check_date)
     );
+    alter table public.price_xcheck_history
+        add column if not exists primary_pc  numeric,
+        add column if not exists other_pc    numeric,
+        add column if not exists measured_at timestamptz;
     alter table public.price_xcheck_history enable row level security;
     drop policy if exists "Allow all (service role)" on public.price_xcheck_history;
     create policy "Allow all (service role)" on public.price_xcheck_history
@@ -2121,7 +2132,7 @@ def _sanitize_for_write(payload, writer: str):
 
 _TICKER_LAST_TOUCHED_PAGE_SIZE = 1000
 # -- see _RECOMMENDATIONS_PAGE_SIZE's docstring for the full history. None
-# of the 8 tables this generic reader serves has grown past the cap yet,
+# of the 7 tables this generic reader serves has grown past the cap yet,
 # but the fix is identical and cheap enough to apply ahead of that, not after.
 
 
@@ -2138,14 +2149,13 @@ def load_ticker_last_touched(table_name: str, date_col: str) -> "list[dict] | No
     Paginates in `_TICKER_LAST_TOUCHED_PAGE_SIZE`-row pages (`.range()`,
     mirrors _load_recommendations_all_pages) rather than one unbounded
     `.execute()` -- 2026-10-02 review finding (M2): this is a generic reader
-    shared across 8 heterogeneous cache tables (`data_maintenance._ORPHAN_
+    shared across 7 heterogeneous cache tables (`data_maintenance._ORPHAN_
     CACHE_TABLES`), some with `ticker` as their sole PK (one row per ticker:
     bundle_cache, fundamentals_cache, sector_cache, etf_lookthrough_cache)
     and some keyed on (ticker, date_col) with many rows per ticker over time
-    (thesis_erosion_cache, debate_cache, price_xcheck_history, sentiment_llm_
-    cache) -- the prior
+    (thesis_erosion_cache, debate_cache, sentiment_llm_cache) -- the prior
     "confirmed small" claim doesn't hold uniformly or permanently across all
-    8. Orders by (ticker, date_col) -- a genuine total order for the
+    7. Orders by (ticker, date_col) -- a genuine total order for the
     single-PK tables (ticker alone is already unique there), and for the
     history-style tables ties only if two rows share the exact same ticker
     AND date_col value, which the cache's own upsert-on-conflict semantics
@@ -5582,21 +5592,80 @@ def load_portfolio_thesis_or_none(lookback_days: int) -> "list[dict] | None":
 # was gated with no documented rationale, unlike every sibling recomputable
 # cache in this file).
 
-def save_price_xcheck_history_batch(rows: list[dict]) -> None:
+# ESDP O4 F10 (docs/sql/price-xcheck-history-prev-closes.sql): the two sources' prior closes and the
+# measurement time. A DB without the DDL strips them and retries; each once-per-process record below
+# is one log line in the day's 🩺 health (never repeated).
+_XCHECK_NEW_COLS = ("primary_pc", "other_pc", "measured_at")
+_xcheck_newcols_recorded = False
+_xcheck_insert_only_compat_recorded = False
+
+
+def _xcheck_stamp_iso(v):
+    """`measured_at` as an ISO str for the JSON payload: an aware datetime -> isoformat; a naive
+    datetime -> None; a str only when it parses as an aware datetime (kept as given); else None.
+    Never raises."""
+    from datetime import datetime
+    try:
+        if isinstance(v, datetime):
+            return v.isoformat() if v.tzinfo is not None and v.tzinfo.utcoffset(v) is not None else None
+        if isinstance(v, str):
+            d = datetime.fromisoformat(v.strip())
+            return v if d.tzinfo is not None and d.tzinfo.utcoffset(d) is not None else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return None
+
+
+def save_price_xcheck_history_batch(rows: list[dict], insert_only: bool = False) -> None:
     """Persist today's price cross-check result per held ticker.
 
     Idempotent: upserts on (ticker, check_date) — repeated writes same day
     are no-ops in effect (overwrite with the same day's latest value).
-    Never raises.
+    `insert_only` (ESDP O4 Q2a, see `xcheck_history_write.write_mode`) writes a row only when the
+    day has none (`ignore_duplicates=True`: an evening reading never replaces the in-session one).
+    Rows may carry `primary_pc`, `other_pc` and `measured_at` (coerced to an aware ISO str, else
+    None); an error naming one of those columns (DDL not applied) strips them and retries once, in
+    the same mode. A TypeError from the builder call `.upsert(..., ignore_duplicates=True)` (an old
+    client) writes nothing and never falls back to a plain upsert. Never raises.
     """
+    global _xcheck_newcols_recorded
     if not rows:
         return
     if not has_db():
         return
+    payload = []
+    for r in rows:
+        r = dict(r)
+        if "measured_at" in r:
+            r["measured_at"] = _xcheck_stamp_iso(r["measured_at"])
+        payload.append(r)
+
+    def _attempt(batch) -> None:
+        global _xcheck_insert_only_compat_recorded
+        tbl = _client().table("price_xcheck_history")
+        if insert_only:
+            try:
+                q = tbl.upsert(batch, on_conflict="ticker,check_date", ignore_duplicates=True)
+            except TypeError as exc:
+                if not _xcheck_insert_only_compat_recorded:
+                    _xcheck_insert_only_compat_recorded = True
+                    _record_db_error(f"price_xcheck_history_insert_only_compat: {exc}"[:200])
+                return
+        else:
+            q = tbl.upsert(batch, on_conflict="ticker,check_date")
+        q.execute()
+
     try:
-        _client().table("price_xcheck_history").upsert(
-            rows, on_conflict="ticker,check_date",
-        ).execute()
+        try:
+            _attempt(payload)
+        except Exception as exc:
+            if not (_is_missing_column_error(exc)
+                    and any(c in str(exc).lower() for c in _XCHECK_NEW_COLS)):
+                raise
+            if not _xcheck_newcols_recorded:
+                _xcheck_newcols_recorded = True
+                _record_db_error("price_xcheck_history_newcols")
+            _attempt([{k: v for k, v in r.items() if k not in _XCHECK_NEW_COLS} for r in payload])
     except Exception:
         pass
 

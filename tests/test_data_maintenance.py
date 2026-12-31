@@ -60,14 +60,17 @@ def test_all_protected_tables_named_in_the_hard_constraint():
         "earnings_revision_shadow", "rec_events",
         "score_history", "model_predictions", "analyst_target_snapshots",
         "judgment_opinions", "judgment_grades", "analyst_coverage",
+        # ESDP O4 F11: the daily cross-check history is the evidence base of the stop-dispute
+        # lag read (primary_pc / other_pc / measured_at), so it is never pruned
+        "price_xcheck_history",
     })
 
 
 # ── check 1 — orphan cache rows: offline sentinel ────────────────────────────
 
 def test_orphan_cache_offline_table_emits_unknown_not_ok(monkeypatch):
-    """Every one of the 8 registered tables returning None (offline) must
-    produce exactly 8 'unknown' rows -- never a silent [] and never 'ok'."""
+    """Every one of the 7 registered tables returning None (offline) must
+    produce exactly 7 'unknown' rows -- never a silent [] and never 'ok'."""
     monkeypatch.setattr(db, "load_ticker_last_touched", lambda table, col: None)
     rows = dm.check_orphan_cache_rows(set(), set(), set())
     assert len(rows) == len(dm._ORPHAN_CACHE_TABLES)

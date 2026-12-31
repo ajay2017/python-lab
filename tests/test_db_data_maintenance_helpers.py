@@ -98,9 +98,9 @@ def test_load_ticker_last_touched_empty_table_returns_empty_list_not_none(monkey
 
 # ── pagination (2026-10-02 review M2) ────────────────────────────────────────
 #
-# This is a generic reader shared across 8 cache tables, some holding far
+# This is a generic reader shared across 7 cache tables, some holding far
 # more than one row per ticker over time (thesis_erosion_cache, debate_cache,
-# price_xcheck_history) -- the prior "confirmed small" docstring claim
+# sentiment_llm_cache) -- the prior "confirmed small" docstring claim
 # doesn't hold permanently. A result set wider than one page must still
 # come back whole via `.range()` looping, not silently capped at page 1.
 

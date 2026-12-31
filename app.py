@@ -80,6 +80,7 @@ from stock_analyzer.scoring import combined_score, recommendation
 from stock_analyzer.risk import atr_stop_loss, position_sizing, sizing_unavailable_reason, compute_all_risk, compute_portfolio_risk_metrics, rate_sensitivity_per_ticker, capital_equivalent_risk, beta_vs_market
 from stock_analyzer.perf_advisor import compute_attribution, build_perf_recommendations, left_out_note
 from stock_analyzer import xcheck_read   # XcheckRateLimitCachedClean: a rate-limited cross-check read is used, never cached
+from stock_analyzer import xcheck_history_write   # ESDP O4 F10/Q2a: how the day's cross-check history row is written (overwrite / insert if absent / skip)
 from stock_analyzer.constants import DATA_MULTISOURCE_ENABLED as _XC_LAYER_ON
 from stock_analyzer import held_sell_relay   # PerfDiagSellZoneEitherOr C1: 📊 Diagnostics relays Act Today's sell call
 from stock_analyzer.earnings_advisor import build_earnings_playbook, analyst_fields as _analyst_fields
@@ -9489,8 +9490,8 @@ if page == "🏠 Home":
     # Hoisted ahead of Day Shock / the price strip so both can exclude a ticker
     # whose prev_close is CURRENTLY failing the strict cross-check below, instead
     # of asserting a "today's move" built on a prev_close the app has already
-    # flagged as unreliable (2026-08-31: Finnhub's own prev_close lagged two
-    # sessions behind for several tickers post-weekend, and Day Shock faithfully
+    # flagged as unreliable (2026-08-31: Finnhub's own prev_close lagged one
+    # session behind for several tickers post-weekend, and Day Shock faithfully
     # reported Friday's already-happened move as if it were today's). Rendering
     # is unchanged — this only moves WHEN the (5-min cached, so free to compute
     # early) result is available, not what it says or where it's shown.
@@ -9615,6 +9616,12 @@ if page == "🏠 Home":
     if held_tickers:
         _xc_today_str = str(_today_et())
         if st.session_state.get("_price_xcheck_logged_date") != _xc_today_str and _xc:
+            # ESDP O4 F10/Q2a: ONE measurement per batch, so one stamp and one write mode for every
+            # row. The mode is xcheck_history_write.write_mode's decision: an in-session reading
+            # overwrites the day's row, any other same-day reading only fills an absent row, and a
+            # stamp from another ET day is neither written nor marked as logged, so this session
+            # writes the day's row at its first render after the cached read expires.
+            _xc_measured_at = _xc_stamped.get("measured_at") if isinstance(_xc_stamped, dict) else None
             _xc_rows = [
                 {
                     "ticker": t,
@@ -9624,11 +9631,17 @@ if page == "🏠 Home":
                     "prev_gap_pct": r.get("prev_gap_pct"),
                     "live_gap_pct": r.get("live_gap_pct"),
                     "ok": bool(r.get("ok", True)),
+                    "primary_pc": r.get("primary_pc"),
+                    "other_pc": r.get("other_pc"),
+                    "measured_at": _xc_measured_at,
                 }
                 for t, r in _xc.items()
             ]
-            db.save_price_xcheck_history_batch(_xc_rows)
-            st.session_state["_price_xcheck_logged_date"] = _xc_today_str
+            _xc_write_mode = xcheck_history_write.write_mode(_xc_measured_at, _xc_today_str)
+            if _xc_write_mode != xcheck_history_write.SKIP:
+                _xc_insert_only = _xc_write_mode == xcheck_history_write.INSERT_IF_ABSENT
+                db.save_price_xcheck_history_batch(_xc_rows, insert_only=_xc_insert_only)
+                st.session_state["_price_xcheck_logged_date"] = _xc_today_str
 
         # D23: split by ALARM-WORTHINESS, not just "ok". A settled prev-close
         # disagreement is always a real fault; a LIVE-price-only gap outside

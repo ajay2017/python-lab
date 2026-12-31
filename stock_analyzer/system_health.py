@@ -1128,16 +1128,16 @@ def compute_health(session_state: Any = None, include_quality: bool = False) -> 
     flip amber over.
 
     `include_quality` (2026-10-02 review M3): check ⑦ is a real DB scan
-    (paginated reads across 8 cache tables plus 3 sibling duplicate-insert
+    (paginated reads across 7 cache tables plus 3 sibling duplicate-insert
     checks) that is excluded from the chip and shown nowhere except the
     🩺 System Trust page itself — yet `get_health()` was unconditionally
     computing and discarding it on every Home cold-load/5-minute refresh.
     Default `False` so Home's hot-path call skips it entirely; the System
     Trust page passes `include_quality=True` to actually see it. Returns
     `None` for "quality" (never `[]`) when skipped — `check_data_quality`
-    itself always returns a NON-EMPTY list when it runs (one row per check:
-    12 on a normal run — one per orphan-cache table plus the 4 duplicate
-    checks — and 5 when the held/watchlist/discovery rosters are offline;
+    itself always returns a NON-EMPTY list when it runs (rows from each of
+    `data_maintenance.run_all_checks`' checks: one per orphan-cache table,
+    the duplicate-insert checks, impossible states and unmapped sectors;
     a single error row if it raises — corrected
     2026-10-13, the earlier "at least 8 rows" predated the 2026-10-02 M1
     roster fix), so `None` is an unambiguous "not requested this call",

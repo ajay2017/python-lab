@@ -62,6 +62,9 @@ _PROTECTED_TABLES: "frozenset[str]" = frozenset({
     "judgment_opinions",
     "judgment_grades",
     "analyst_coverage",
+    # ESDP O4 F11: the daily cross-check history (ticker x ET day) is the evidence base of the
+    # pre-open stop-dispute lag read (primary_pc / other_pc / measured_at); never pruned.
+    "price_xcheck_history",
 })
 
 
@@ -95,7 +98,7 @@ def would_delete_from(table_name: str) -> None:
 # ── Check 1 — orphan cache rows (F1) ─────────────────────────────────────────
 # table -> the column holding its "last touched" date/timestamp. Exported for
 # tests. Keys must be a subset of _PROTECTED_TABLES's complement — none of
-# these 8 are protected (they are all regenerable research caches).
+# these 7 are protected (they are all regenerable research caches).
 _ORPHAN_CACHE_TABLES: "dict[str, str]" = {
     "bundle_cache":          "fetched_at",
     "fundamentals_cache":    "fetched_at",
@@ -104,7 +107,6 @@ _ORPHAN_CACHE_TABLES: "dict[str, str]" = {
     "sentiment_llm_cache":   "score_date",
     "thesis_erosion_cache":  "score_date",
     "debate_cache":          "debate_date",
-    "price_xcheck_history":  "check_date",
 }
 
 
@@ -136,7 +138,7 @@ def check_orphan_cache_rows(
     discovery_tickers: "set[str] | None",
 ) -> "list[dict]":
     """F1 — a ticker no longer held/watchlisted/in the discovery universe
-    whose most-recent cache row (across 8 per-ticker cache tables) is older
+    whose most-recent cache row (across 7 per-ticker cache tables) is older
     than DATA_MAINT_ORPHAN_CACHE_GRACE_DAYS is flagged as an orphan-cache
     candidate. Detection only — nothing is deleted. Low individual stakes:
     every consumer of these caches already gates reads on a max-age, so a
@@ -170,7 +172,7 @@ def check_orphan_cache_rows(
         # returning 8 identical rows made the data-quality email read "8
         # checks could not run" for what was really one upstream failure,
         # noisy without being more informative. Still fully honest: nothing
-        # here claims any of the 8 tables themselves were checked.
+        # here claims any of the 7 tables themselves were checked.
         return [{
             "key": "orphan_cache_rosters_unavailable",
             "label": f"Orphan cache rows — all {len(_ORPHAN_CACHE_TABLES)} tables",

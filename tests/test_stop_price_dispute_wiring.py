@@ -41,7 +41,7 @@ def test_the_banner_render_follows_the_dispute_read():
 
 
 def test_the_history_write_was_not_moved():
-    write = _idx("db.save_price_xcheck_history_batch(_xc_rows)")
+    write = _idx("db.save_price_xcheck_history_batch(_xc_rows,")
     assert write < _idx("# Merge live prices into held_data")
     assert write < _idx("with _alert_ph_xcheck.container():")
 
@@ -54,8 +54,9 @@ def test_the_history_write_columns_are_unchanged():
                 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "_xc_rows"
                 and isinstance(n.value, ast.ListComp) and isinstance(n.value.elt, ast.Dict)):
             found.append({k.value for k in n.value.elt.keys if isinstance(k, ast.Constant)})
+    # ESDP O4 F10 adds the two prior closes and the measurement stamp (tests/test_xcheck_history_write.py)
     assert found == [{"ticker", "check_date", "primary_source", "validator_source",
-                      "prev_gap_pct", "live_gap_pct", "ok"}]
+                      "prev_gap_pct", "live_gap_pct", "ok", "primary_pc", "other_pc", "measured_at"}]
 
 
 def test_the_banner_tail_passes_the_stop_lines():

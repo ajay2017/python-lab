@@ -620,7 +620,7 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `ROSTER_STALE_MAX_SESSIONS` | `5` | Trading sessions a roster name's last price may lag before it counts as no longer trading (batch 2, owner Q1 / Q2 2026-12-20; `docs/plans/batch-2-buys-surface.md`). One value shared by two checks: `scanner.scan_sectors` drops a name from the sector momentum ranking when its last bar is **more than** this many sessions behind the batch reference (the newest last bar, capped at `session_label.price_move_session`), listing it in the frame's `stale` attr; `ticker_liveness.sweep` reads a suspect as dead when the price it gets back is dated more than this many sessions behind the current price session (a price with no date is "unconfirmed", never alive). Strict `>` on `data.trading_sessions_between` (half-open span), so exactly 5 behind is kept. Lenient on purpose: a name one session behind at 09:45 keeps its rank (never lose a buy). A halt longer than 5 sessions reads stale / dead; a foreign listing closed more than 5 NYSE sessions (e.g. a long KRX / SSE holiday) drops from the ranking for that scan. |
 | `SCAN_UNREAD_OUTAGE_FRAC` | `0.50` | The cron scan lane (`cron_runner._run_scan`, 09:45 ET) reads the sector scan's read record (`scan_coverage.read_record`): when **more than** this share of the requested sector-scan names were unread (or the price download itself failed), the run is an outage and the scan lane goes red (`cron_reach_lines.scan_reach`, failure detail `scan_mostly_unread`; a failed download already reds the lane earlier as `scan_blind`, so its `scan_download_failed` branch is defensive only); exactly half is not. The outage counts every requested name, held ones included (a held name that can't be read is a real read failure), while the log and email counts leave held names out, so the two numbers can differ. A smaller partial read is never red: it is logged every run ("scan reach: …", every name and why) and counted in the morning email ("N of M scan names weren't ranked this run, so none of them is a scan pick in this email."). A frame with no read record can't be checked and is never red. Owner 2026-12-21 (B2-lite B6, `docs/plans/lane-b-design-risk-check.md` §3). |
 | `REFERENCE_HORIZON_MIN_DAYS` | `{macro_event_calendar: 90, nyse_calendar: 365}` | Minimum remaining runway (days) on a *forward-dated* table before check ⑤ flags it. Converts an expiry cliff into advance notice — the pre-existing `MARKET_CALENDAR_LAST_YEAR` mechanism only warns *after* the calendar has run out. The macro horizon is derived **per event series** (earliest series expiry), never the global max, so one freshly-extended series can't mask five expiring ones. **Observability only.** |
-| `DATA_MAINT_ORPHAN_CACHE_GRACE_DAYS` | `90` | Data-maintenance framework (`stock_analyzer/data_maintenance.py`, Phase 1, `docs/plans/data-maintenance-framework.md`) — a ticker no longer held/watchlisted/in the discovery universe whose row in one of 8 per-ticker cache tables (`bundle_cache`, `fundamentals_cache`, `etf_lookthrough_cache`, `sector_cache`, `sentiment_llm_cache`, `thesis_erosion_cache`, `debate_cache`, `price_xcheck_history`) is older than this is flagged as an orphan-cache candidate by `check_orphan_cache_rows()`. Matches the existing `REFERENCE_SHELF_LIFE_DAYS` 90-day convention. **Detection-only in Phase 1 — nothing is deleted.** Owner-approved 2026-09-28. |
+| `DATA_MAINT_ORPHAN_CACHE_GRACE_DAYS` | `90` | Data-maintenance framework (`stock_analyzer/data_maintenance.py`, Phase 1, `docs/plans/data-maintenance-framework.md`) — a ticker no longer held/watchlisted/in the discovery universe whose row in one of 7 per-ticker cache tables (`bundle_cache`, `fundamentals_cache`, `etf_lookthrough_cache`, `sector_cache`, `sentiment_llm_cache`, `thesis_erosion_cache`, `debate_cache`; `price_xcheck_history` moved to the protected set 2026-12-30, ESDP O4 F11) is older than this is flagged as an orphan-cache candidate by `check_orphan_cache_rows()`. Matches the existing `REFERENCE_SHELF_LIFE_DAYS` 90-day convention. **Detection-only in Phase 1 — nothing is deleted.** Owner-approved 2026-09-28. |
 | `ACCOUNT_FLOW_DEDUP_WINDOW_SEC` | `10` | `add_account_flow`'s write-time dedup guard (F2a, same plan doc) — an insert is rejected as a likely double-click duplicate only when an existing MANUAL row (`snaptrade_txn_id IS NULL`) with the identical `(flow_date, flow_type, amount, note)` was itself inserted within this many seconds. Scoped to a short window deliberately: an unconditional-forever exact-match key would incorrectly block a genuinely repeated flow (e.g. two real $500 deposits made days apart). Never blocks against a broker-synced row. Owner-approved 2026-09-28. |
 | `REFERENCE_TABLE_LARGE_DROP_CONFIRM_PCT` | `30.0` | ⚙️ App Settings (Commit 2) — `reference_data.decide_large_drop_confirmation()`'s threshold for asking an extra confirmation click before a reference-table save proceeds: total ticker count drops by *strictly more than* this percentage, OR any bucket goes from ≥1 ticker to 0 (that second trigger is unconditional, not gated by this percentage). **Observability knob, NOT an investment threshold** — the save is already blocked by structure-lock and provider-resolution validation before this gate is ever consulted; it only decides whether an otherwise-valid edit needs one extra click. Boundary is the same "== is still normal" shape as `TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT` — a drop of exactly 30% does not trigger it. |
 | `BUNDLE_CACHE_MAX_AGE_DAYS` | 5 | Max age of a last-known-good bundle that `load_all` will serve when all history/bundle providers are down (`bundle_cache` table). Beyond this, fail loud rather than show very stale signals. Mild policy flavour. |
@@ -1809,6 +1809,9 @@ CREATE TABLE IF NOT EXISTS price_xcheck_history (
     live_gap_pct     NUMERIC,
     ok               BOOLEAN     NOT NULL,
     created_at       TIMESTAMPTZ DEFAULT now(),
+    primary_pc       NUMERIC,      -- since 2026-12-30 (ESDP O4 F10)
+    other_pc         NUMERIC,      -- since 2026-12-30
+    measured_at      TIMESTAMPTZ,  -- since 2026-12-30
     PRIMARY KEY (ticker, check_date)
 );
 
@@ -1838,9 +1841,25 @@ min_widen_pp=1.0)` is the pure diff+threshold helper deciding whether to append 
 annotation — `min_widen_pp` is a display-annotation default, not a `constants.py`
 policy value, since it only decides whether a sentence is appended to an already-firing
 banner. Written by `db.save_price_xcheck_history_batch()` (upsert on
-`(ticker, check_date)`, best-effort, `_READONLY`-gated since this technically writes
-on every distinct trading day the app is opened); read by
+`(ticker, check_date)`, best-effort; not `_READONLY`-gated (no model call; idempotent
+upsert), so a read-only viewer's Home visit also writes the day's row); read by
 `db.load_price_xcheck_history()`. RLS: `FOR ALL TO service_role`.
+
+**Prior closes and the measurement stamp (since 2026-12-30, ESDP O4 F10 + Q2a;
+`docs/sql/price-xcheck-history-prev-closes.sql`, owner-run):** each row also carries the
+two sources' prior closes (`primary_pc` = Finnhub's `pc`, `other_pc` = the validator's)
+and `measured_at` (the held batch's stamp, an aware ISO string; a naive or unparseable
+stamp is stored as NULL), so a later read can tell which side lagged. The write mode is
+decided by `xcheck_history_write.write_mode(measured_at, check_date)`: **overwrite** when
+the stamp is in the OPEN session of `check_date`; **insert_if_absent** otherwise (after
+the close, before the open, a closed day, or an undatable stamp: `upsert(...,
+ignore_duplicates=True)`, so an evening read never replaces the day's in-session row);
+**skip** when the stamp's ET date is not `check_date` (a cached evening read written after
+midnight; the day flag is not set, so the first render after that cached read expires
+writes a fresh row). A missing new
+column (DDL not yet applied) strips the three fields and retries once, recording
+`price_xcheck_history_newcols` once per process. The table is protected from data
+maintenance (`data_maintenance._PROTECTED_TABLES`).
 
 ### 6.28 `regime_scenario_cache` table
 
@@ -2786,10 +2805,10 @@ remediation phase rather than bolted on after the fact. Five checks, each
 returning `list[dict]` rows shaped like `system_health.py`'s own convention
 (`key`/`label`/`severity`/`detail`/`count`), `severity` in `ok`/`warn`/`unknown`:
 
-- **Orphan cache rows** — 8 ticker-keyed cache tables (`bundle_cache`,
+- **Orphan cache rows** — 7 ticker-keyed cache tables (`bundle_cache`,
   `fundamentals_cache`, `etf_lookthrough_cache`, `sector_cache`,
-  `sentiment_llm_cache`, `thesis_erosion_cache`, `debate_cache`,
-  `price_xcheck_history`) via the new `db.load_ticker_last_touched(table, date_col)`
+  `sentiment_llm_cache`, `thesis_erosion_cache`, `debate_cache`; `price_xcheck_history`
+  was the eighth until 2026-12-30, now protected) via the new `db.load_ticker_last_touched(table, date_col)`
   reader (returns `None` on any failure — the offline sentinel, never `[]`
   collapsed from a real failure). A ticker is flagged when it's in none of
   holdings/watchlist/discovery-universe AND its most-recent row across the table

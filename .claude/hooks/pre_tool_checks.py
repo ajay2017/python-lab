@@ -2008,6 +2008,11 @@ _GATE_FILES = {
     # never cached) and the line that names held names with no reading; a wrong call caches a
     # rate-limited read as a clean check, or passes an unchecked holding as checked, on 🔴 Act Today.
     "stock_analyzer/xcheck_read.py",
+    # ESDP O4 F10 / Q2a (2026-12-30, c:/tmp/planner_1230/esdp_o4_v11.md §3.1): decides whether the
+    # day's price cross-check history row is overwritten, written only if absent, or skipped; a wrong
+    # call lets an evening or cross-midnight reading replace the in-session one the stop-dispute lag
+    # read grades, or writes a mislabelled day's row.
+    "stock_analyzer/xcheck_history_write.py",
     # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
     # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
     # name Grow holds today, or holds one Grow does not.
