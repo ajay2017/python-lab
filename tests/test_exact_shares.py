@@ -182,17 +182,23 @@ def _mp_row(**o):
     return row
 
 
-def test_macro_protect_fractional_position_text():
+def test_macro_protect_fractional_position_detail_sizes_nothing():
+    # Q8: the PROTECT line relays Act Today; no "0.4-share position" sizing text is left.
     detail = mp._action_detail(_mp_row(Shares=0, **{"Shares Exact": 0.4}, Price=50.0),
                                "Non-Farm Payrolls", "PROTECT")
-    assert "0.4-share position" in detail and "0-share" not in detail
+    assert "share" not in detail.lower() and "🏠 Act Today" in detail
 
 
-def test_macro_protect_overweight_trim_sizes_from_exact():
-    detail = mp._action_detail(
-        _mp_row(Shares=2, **{"Shares Exact": 2.95, "Weight (%)": 13.0, "Market Value": 295.0}),
-        "Non-Farm Payrolls", "PROTECT")
-    assert "sell 1 share " in detail.lower()  # 1 share (text_fmt.share_word)
+def test_macro_protect_overweight_detail_sizes_nothing_and_keeps_exact_shares_field():
+    row = _mp_row(Shares=2, **{"Shares Exact": 2.95, "Weight (%)": 13.0, "Market Value": 295.0})
+    detail = mp._action_detail(row, "Non-Farm Payrolls", "PROTECT")
+    assert "sell 1 share" not in detail.lower() and "🏠 Act Today" in detail
+    # the position dict still carries the exact (fractional) share count
+    import pandas as _pd
+    pb = mp.build_event_playbooks(
+        [{"event": "Non-Farm Payrolls", "date": mp.today_et(), "impact": "HIGH"}],
+        _pd.DataFrame([row]), 295.0)[0]
+    assert pb["positions"][0]["shares"] == 2.95
 
 
 # ── port_df column (Shares int baseline preserved, Shares Exact added) ────────

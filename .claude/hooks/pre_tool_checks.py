@@ -2013,6 +2013,11 @@ _GATE_FILES = {
     # call lets an evening or cross-midnight reading replace the in-session one the stop-dispute lag
     # read grades, or writes a mislabelled day's row.
     "stock_analyzer/xcheck_history_write.py",
+    # Q8 (2026-12-30, c:/tmp/lane_c/dc_phase1/q8_protect_spec.md): decides what each 📅 Pre-Event
+    # Playbook position line says about a sale (relays 🏠 Act Today's call per name, or "No
+    # decision" when it can't be read); a wrong call states "no sale" beside a sale, or sizes one
+    # from a stale book.
+    "stock_analyzer/macro_protect_relay.py",
     # Group 4 C3 (2026-12-30, c:/tmp/lane_c/group4/spec_v2.md §4): states 🏠 Grow Today's firm
     # same-day hold on the buy pages (which lists bind, freshness, wording); a wrong call sizes a
     # name Grow holds today, or holds one Grow does not.

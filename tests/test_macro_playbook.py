@@ -192,17 +192,18 @@ def test_rationale_hold_limited_exposure_when_bear_move_small():
     assert "limited direct exposure" in text.lower()
 
 
-def test_action_detail_protect_trims_to_ceiling_when_oversized():
-    detail = _action_detail(_row(**{"Weight (%)": 20.0}, Shares=1000, Price=10.0, **{"Market Value": 10000.0}), "Non-Farm Payrolls", "PROTECT")
-    assert "sell" in detail.lower()
-    # trim_frac = (20-15)/20 = 0.25 -> 250 shares
-    assert "250" in detail
-
-
-def test_action_detail_protect_50pct_reduction_when_other_trigger():
-    detail = _action_detail(_row(Shares=100, Price=50.0), "Non-Farm Payrolls", "PROTECT")
-    assert "50%" in detail
-    assert "sell 50 shares" in detail.lower()
+@pytest.mark.parametrize("weight", [5.0, 20.0])
+@pytest.mark.parametrize("shares", [0.4, 1, 100, 1000])
+@pytest.mark.parametrize("flag", [{"Signal": "Sell"}, {"Score": 30.0}, {"P&L (%)": -30.0}])
+def test_action_detail_protect_sizes_no_sale_and_names_act_today(weight, shares, flag):
+    # Q8 (owner 2026-12-30): the playbook relays Act Today's call, it sizes none of its own.
+    import re
+    detail = _action_detail(
+        _row(**{"Weight (%)": weight}, **{"Shares Exact": shares}, Price=10.0,
+             **{"Market Value": shares * 10.0}, **flag), "Non-Farm Payrolls", "PROTECT")
+    assert not re.search(r"(?i)\bsell\s+(?:\d|all\b)", detail)
+    assert "%" not in detail and "$" not in detail and "Reduce" not in detail
+    assert "🏠 Act Today" in detail and "🔴 Act Today" not in detail
 
 
 def test_action_detail_opportunity_points_to_analysis_with_no_size():

@@ -1202,9 +1202,10 @@ def rebalance_actions(
             _gap_close = (gap is None) or (gap < REBALANCE_REVIEW_GAP_PCT)
             urgency = "high" if (score < COMPOSITE_SELL or _gap_close) else "medium"
             # Floored (owner 2026-10-23: no 0-share or rounded-up-to-1 trim); 0
-            # for a 1-share or sub-1-share holding. No constants.py value means
-            # "sell half" for this card (MACRO_PROTECT_HALF_TRIM_PCT is the macro
-            # PROTECT rule), so the plain halving intent stays literal.
+            # for a 1-share or sub-1-share holding. The bare halving (`shares / 2`)
+            # here is a known hardcoded literal (no constants.py value; register
+            # row PortfolioSellHalfLiteral, L5), not a sized rule from the macro
+            # playbook, which sizes no sale since Q8 2026-12-30.
             half_shares = math.floor(shares / 2) if shares == shares and shares > 0 else 0
             _tier = _det_tier.get(ticker)
             _trigger = f"Composite score {score:.0f}/100 ({signal.split()[-1]}) while position is +{pnl:.1f}% profitable"

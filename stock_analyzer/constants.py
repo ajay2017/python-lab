@@ -1013,8 +1013,6 @@ EARNINGS_REVISION_WATCH_NET   = -2     # net analyst rating changes (upgrades+in
 EARNINGS_PARTIAL_TRIM_PCT      = 35.0   # measure-only since 2026-10-30: the counterfactual trim recorded in earnings_revision_shadow.would_trim_shares (no rule sizes a trim from it)
 EARNINGS_WEAK_TRIM_PCT         = 50.0   # % of shares trimmed by the weak-composite (Sell-zone) REDUCE rule
 EARNINGS_STOP_COVER_FRAC       = 0.85   # stop gap < this fraction of the estimated earnings move = "stop at risk"
-# 🌐 Macro PROTECT-mode half-trim (macro_playbook._action_detail, non-overweight branch).
-MACRO_PROTECT_HALF_TRIM_PCT    = 50.0   # % of shares trimmed on a PROTECT-mode event
 
 # 🔍 Weak large position — trim-down rule.
 # Target is set below the 10% LARGE_POSITION_WEIGHT_PCT re-flag threshold so

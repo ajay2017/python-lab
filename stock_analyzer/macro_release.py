@@ -129,13 +129,14 @@ def post_rules_caption(released, time_et) -> str:
 
 def pre_event_view(released) -> dict:
     """Render flags for a Pre-Event Playbook: once the release has passed the
-    PROTECT count is no longer a live instruction (no "action needed" delta,
-    expander not auto-expanded, header says so)."""
+    expander is not auto-expanded and the header says so. `protect_delta_on`
+    has had no reader since Q8 (2026-12-30: the 🛡️ PROTECT tile carries no
+    delta, the playbook sizes no sale); it is kept for its pinned tests."""
     r = bool(released)
     return {
         "protect_delta_on": not r,
         "auto_expand_ok": not r,
-        "header_suffix": " (pre-release call)" if r else "",
+        "header_suffix": " (pre-release flags)" if r else "",
     }
 
 

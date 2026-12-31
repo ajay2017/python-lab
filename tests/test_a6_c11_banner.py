@@ -947,29 +947,103 @@ def test_22_cw_banner_is_above_st_tabs_and_the_holdings_earnings_render():
 
 
 # 23 every page stating a withheld decision draws the banner with a decision suffix --------------------------
+# Q8 (MacroPageProtectStandingTrim): 📅 stays a figure surface. Its only verified-read call feeds the
+# per-name relay, which draws stale_withhold's own no-decision text in-line (spec v1.1 F3, §2.4; v1.2 G1).
+_FIGURE_RELAY_PAGES = {"📅 Economic Calendar": ("macro_protect_relay.relay_playbooks", "ec")}
+
+
+def _page_label(page_test_src):
+    m = re.fullmatch(r"page == (['\"])(.*)\1", page_test_src)
+    return m.group(2) if m else None
+
+
+def _states_withheld(x):
+    return isinstance(x, ast.Call) and (ast.unparse(x.func).startswith("stale_withhold.")
+                                        or ast.unparse(x.func) in ("_verified_act_today_read",
+                                                                    "_current_book_state"))
+
+
+def _figure_relay_faults(label, nodes, suffixes, figure):
+    """Why a page in `_FIGURE_RELAY_PAGES` breaks its exemption ([] = it holds): every
+    `_verified_act_today_read()` is a direct positional argument of the named relay call, no other
+    stale_withhold / `_current_book_state` call, and the banner suffixes are exactly {suffix}, a
+    figure surface. A page not in the map gets no exemption."""
+    if label not in _FIGURE_RELAY_PAGES:
+        return ["not an exempt page"]
+    relay, suffix = _FIGURE_RELAY_PAGES[label]
+    faults = []
+    relay_args = {id(a) for x in nodes if isinstance(x, ast.Call) and ast.unparse(x.func) == relay
+                  for a in x.args}
+    reads = [x for x in nodes if isinstance(x, ast.Call) and ast.unparse(x.func) == "_verified_act_today_read"]
+    if not reads:
+        faults.append("no verified read")
+    if any(id(r) not in relay_args for r in reads):
+        faults.append("a verified read outside the relay call")
+    if any(_states_withheld(x) and ast.unparse(x.func) != "_verified_act_today_read" for x in nodes):
+        faults.append("another stale_withhold / _current_book_state call")
+    if suffixes != {suffix} or suffix not in figure:
+        faults.append(f"suffixes {suffixes} are not exactly the figure surface {suffix!r}")
+    return faults
+
+
+def _page_parts(page):
+    nodes = [x for s in page.body for x in ast.walk(s)]
+    suffixes = {k.value.value for x in nodes if isinstance(x, ast.Call)
+                and ast.unparse(x.func) == "_render_portfolio_stale_banner"
+                for k in x.keywords if k.arg == "key_suffix" and isinstance(k.value, ast.Constant)}
+    return nodes, suffixes
+
+
 def test_23_every_page_that_states_a_withheld_decision_draws_a_decision_banner():
     decision = _need("DECISION_SURFACES")
+    figure = _need("_FIGURE_SURFACES")
     pages = [n for n in ast.walk(_tree())
              if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
              and ast.unparse(n.test).startswith("page == ")]
     assert len(pages) >= 25
     checked = 0
+    exempt_seen = set()
     for page in pages:
         if "🏠 Home" in ast.unparse(page.test):
             continue
-        nodes = [x for s in page.body for x in ast.walk(s)]
-        states = any(isinstance(x, ast.Call) and (ast.unparse(x.func).startswith("stale_withhold.")
-                                                  or ast.unparse(x.func) in ("_verified_act_today_read",
-                                                                              "_current_book_state"))
-                     for x in nodes)
-        if not states:
+        nodes, suffixes = _page_parts(page)
+        if not any(_states_withheld(x) for x in nodes):
             continue
-        suffixes = {k.value.value for x in nodes if isinstance(x, ast.Call)
-                    and ast.unparse(x.func) == "_render_portfolio_stale_banner"
-                    for k in x.keywords if k.arg == "key_suffix" and isinstance(k.value, ast.Constant)}
+        label = _page_label(ast.unparse(page.test))
+        if label in _FIGURE_RELAY_PAGES:
+            faults = _figure_relay_faults(label, nodes, suffixes, figure)
+            assert not faults, (label, faults)
+            exempt_seen.add(label)
+            continue
         assert suffixes and suffixes <= decision, (ast.unparse(page.test), suffixes)
         checked += 1
     assert checked >= 9
+    assert exempt_seen == set(_FIGURE_RELAY_PAGES)      # the exemption names a live call, not a dead one
+
+
+_EC_OK = '''
+_render_portfolio_stale_banner(key_suffix="ec")
+_pb_rel = macro_protect_relay.relay_playbooks(_playbooks, _verified_act_today_read())
+'''
+
+
+@pytest.mark.parametrize("label, src, want_ok", [
+    ("📅 Economic Calendar", _EC_OK, True),
+    # (i) a second verified read on 📅 outside the relay call
+    ("📅 Economic Calendar", _EC_OK + "_r = _verified_act_today_read()\n", False),
+    # (ii) a stale_withhold call added on 📅
+    ("📅 Economic Calendar", _EC_OK + 'st.caption(stale_withhold.text("offline", ticker="T"))\n', False),
+    # (iii) the same relay call on another figure page: not in the map
+    ("🌐 Macro", _EC_OK.replace('"ec"', '"mc"'), False),
+    # a decision-surface banner on the exempt page breaks "exactly the figure surface"
+    ("📅 Economic Calendar", _EC_OK + '_render_portfolio_stale_banner(key_suffix="an")\n', False),
+])
+def test_23_figure_relay_exemption_is_narrow(label, src, want_ok):
+    figure = _need("_FIGURE_SURFACES")
+    page = ast.parse(f"if page == {label!r}:\n" + "".join(f"    {ln}\n" for ln in src.strip().splitlines())).body[0]
+    nodes, suffixes = _page_parts(page)
+    faults = _figure_relay_faults(_page_label(ast.unparse(page.test)), nodes, suffixes, figure)
+    assert (not faults) is want_ok, faults
 
 
 def test_23_control_every_decision_suffix_has_exactly_one_banner_call_site():

@@ -3,8 +3,9 @@ Pre-Event Macro Playbook.
 
 For each upcoming high-impact macro event generates:
   - Portfolio-level exposure score and dollar range (bull/base/bear)
-  - Position-level pre-event actions: PROTECT / WATCH / HOLD / OPPORTUNITY
-  - Specific rationale and action detail per position
+  - Position-level pre-event flags: PROTECT / WATCH / HOLD / OPPORTUNITY (a flag is a
+    category, not a call; the playbook sizes no sale, see macro_protect_relay)
+  - Specific rationale and detail per position
   - Post-event decision rules (what to do the morning the number drops)
 """
 
@@ -13,13 +14,12 @@ import pandas as _pd
 from stock_analyzer.market_time import now_et, today_et
 from stock_analyzer.macro_release import premarket_window_passed, release_passed, released_text
 from stock_analyzer.score_text import composite_score_text
-from stock_analyzer.trim_sizing import exact_shares, fmt_shares, fraction_trim_shares, shares_to_trim
-from stock_analyzer.text_fmt import share_word
+from stock_analyzer.trim_sizing import exact_shares
 
 from stock_analyzer.constants import (
     COMPOSITE_HOLD,
     SINGLE_NAME_CEILING,
-    MACRO_PROTECT_HALF_TRIM_PCT,
+    SINGLE_NAME_TRIM_TRIGGER,
     MACRO_PROTECT_PNL_PCT,
     MACRO_PROTECT_PNL_WINDOW_DAYS,
     MACRO_IMMINENT_DAYS,
@@ -309,28 +309,27 @@ def _build_rationale(row, event_name: str, action: str, opp_downgraded: bool = F
     bull_label = sc.get("bull", {}).get("label", "beat scenario")
 
     if action == "PROTECT":
+        # Facts only: the call on a sale is 🏠 Act Today's (Q8, owner 2026-12-30).
         if "Sell" in signal:
             return (
-                f"**{ticker}** already has a Sell signal — heading into a binary event where "
-                f"{sector} could move ~{bear_move:.0f}% on a miss is event risk on a broken thesis. "
-                f"The worst combination in portfolio management."
+                f"**{ticker}** has a Sell signal going into a release that could move "
+                f"{sector} ~{bear_move:.0f}% on a miss."
             )
         if score < _PROTECT_SCORE:
             return (
-                f"**{ticker}** composite score is {composite_score_text(score)}/100 — weak fundamentals compounded "
-                f"by a binary event that could move {sector} ~{bear_move:.0f}% on a miss. "
-                f"Each risk layer independently justifies reducing size. Both together mandate action."
+                f"**{ticker}** composite score is {composite_score_text(score)}/100 going into a "
+                f"release that could move {sector} ~{bear_move:.0f}% on a miss."
             )
         if weight > _PROTECT_WEIGHT:
             return (
-                f"**{ticker}** is {weight:.0f}% of your portfolio — the institutional rule: "
-                f"no single position above {_PROTECT_WEIGHT:.0f}% going into a binary event regardless of conviction. "
-                f"A ~{bear_move:.0f}% sector move on a miss creates asymmetric downside at this size."
+                f"**{ticker}** is {weight:.1f}% of your portfolio, above the "
+                f"{_PROTECT_WEIGHT:.0f}% single-name line, going into a release that could move "
+                f"its sector ~{bear_move:.0f}% on a miss. 🏠 Act Today trims a name back to "
+                f"{SINGLE_NAME_CEILING:.0f}% once it is above {SINGLE_NAME_TRIM_TRIGGER:.0f}%."
             )
         return (
             f"**{ticker}** is down {abs(pnl_pct):.0f}% and in a sector with ~{bear_move:.0f}% "
-            f"downside in the bear case. An event-driven gap down compounds an existing loss — "
-            f"limited upside to holding through the release."
+            f"downside in the bear case."
         )
 
     if action == "OPPORTUNITY" or (action == "HOLD" and opp_downgraded):
@@ -347,53 +346,26 @@ def _build_rationale(row, event_name: str, action: str, opp_downgraded: bool = F
     if action == "WATCH":
         return (
             f"**{ticker}** ({sector}) has ~{bear_move:.0f}% sector exposure in the bear scenario. "
-            f"Score {composite_score_text(score)}/100, weight {weight:.1f}%. No pre-event action required — "
-            f"but if the bear scenario prints, check the 📊 Post-Event Results tab once the "
-            f"number drops for a fresh, outcome-specific action rather than guessing now."
+            f"Score {composite_score_text(score)}/100, weight {weight:.1f}%. "
+            f"After the release, see 📊 Post-Event Results."
         )
 
     if bear_move < MACRO_PRE_LIMITED_EXPOSURE_MOVE:
-        return f"**{ticker}** has limited direct exposure to this event category. No action needed."
-    return (
-        f"**{ticker}** — score {composite_score_text(score)}/100, weight {weight:.1f}%. "
-        f"Risk/reward of holding through the release is acceptable at current size."
-    )
+        return f"**{ticker}** has limited direct exposure to this event category."
+    return f"**{ticker}** — score {composite_score_text(score)}/100, weight {weight:.1f}%."
 
 
 def _action_detail(row, event_name: str, action: str, time_et=None) -> str:
-    ticker  = str(row.get("Ticker", ""))
-    sector  = str(row.get("Sector", ""))
-    weight  = _f(row.get("Weight (%)"), 0.0)
-    shares  = exact_shares(row)
-    price   = _f(row.get("Price"),  0.0)
-    mval    = _f(row.get("Market Value"), 0.0)
-
-    sc        = _SCENARIOS.get(event_name, {})
-    bear_move = abs(_f(sc.get("bear", {}).get("sector_moves", {}).get(sector, 0)))
+    """The producer's detail line. It sizes no sale (Q8, owner 2026-12-30): the page replaces
+    it with 🏠 Act Today's call per name (`macro_protect_relay`). The PROTECT line here is the
+    fail-closed default, used only if that relay is not applied."""
+    ticker = str(row.get("Ticker", "")).strip().upper()
 
     if action == "PROTECT":
-        if weight > _PROTECT_WEIGHT:
-            trim_sh    = shares_to_trim(shares, weight, SINGLE_NAME_CEILING)
-            if trim_sh < 1:
-                return (
-                    f"Over the ~{SINGLE_NAME_CEILING:.0f}% line by less than one share at today's price, "
-                    "so no trim is sized. Keep stops in place through the release."
-                )
-            trim_val   = round(trim_sh * (mval / shares)) if shares > 0 else 0
-            return (
-                f"Trim to ≈{SINGLE_NAME_CEILING:.0f}% weight: **sell {trim_sh:,} {share_word(trim_sh)} (≈${trim_val:,.0f})** before the event. "
-                f"Keep the core position for the upside scenario — just cap the binary event risk."
-            )
-        trim_sh  = fraction_trim_shares(shares, MACRO_PROTECT_HALF_TRIM_PCT)
-        if trim_sh < 1:
-            return (
-                f"A {MACRO_PROTECT_HALF_TRIM_PCT:.0f}% reduction of a {fmt_shares(shares)}-share position is under one share, "
-                "so no trim is sized. Keep stops in place through the release."
-            )
-        trim_val = round(trim_sh * price)
+        who = f"on {ticker} " if ticker else ""
         return (
-            f"Reduce {MACRO_PROTECT_HALF_TRIM_PCT:.0f}% before the release: **sell {trim_sh:,} {share_word(trim_sh)} (≈${trim_val:,.0f})**. "
-            f"Re-enter from a smaller base if the report clears the risk."
+            f"No decision {who}here: any sale before the release is 🏠 Act Today's call. "
+            "Open 🏠 Home."
         )
 
     if action == "OPPORTUNITY":

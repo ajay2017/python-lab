@@ -412,15 +412,16 @@ def _mrow(**o):
     return r
 
 
-def test_macro_text_never_sells_zero_or_one_share_at_zero_size():
-    t = mp._action_detail(_mrow(Shares=1, Price=50.0), "Non-Farm Payrolls", "PROTECT")
-    assert "no trim is sized" in t and "sell 0" not in t and "sell 1 shares" not in t
-    t = mp._action_detail(
-        _mrow(**{"Weight (%)": SINGLE_NAME_CEILING + 0.5, "Market Value": 50.0},
-              Shares=1, Price=50.0), "Non-Farm Payrolls", "PROTECT")
-    assert "less than one share" in t and "sell 0" not in t
-    t = mp._action_detail(_mrow(Shares=100), "Non-Farm Payrolls", "PROTECT")
-    assert "sell 50 shares" in t
+def test_macro_text_sizes_no_sale_at_any_position_size():
+    # Q8: the PROTECT line never prints a share count to sell (I1), whatever the size.
+    import re
+    for row in (_mrow(Shares=1, Price=50.0),
+                _mrow(**{"Weight (%)": SINGLE_NAME_CEILING + 0.5, "Market Value": 50.0},
+                      Shares=1, Price=50.0),
+                _mrow(Shares=100)):
+        t = mp._action_detail(row, "Non-Farm Payrolls", "PROTECT")
+        assert not re.search(r"(?i)\bsell\s+(?:\d|all\b)", t) and "no trim is sized" not in t
+        assert "🏠 Act Today" in t
 
 
 # -- rec_events_capture -------------------------------------------------------

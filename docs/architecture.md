@@ -133,7 +133,8 @@ python-lab/
     ├── news_intelligence.py        News aggregation and attention flagging
     ├── sentiment_velocity.py       Sentiment trend tracking over time
     ├── macro.py                    Macro indicator fetching
-    ├── macro_playbook.py           Macro scenario playbook
+    ├── macro_playbook.py           Macro scenario playbook (flags each position; sizes no sale)
+    ├── macro_protect_relay.py      Q8: pure line(answer, action, ...) / relay_playbooks(playbooks, read): each Pre-Event Playbook position line relays 🏠 Act Today's call on that name (sale / watch the close / report-day / no sale) or "No decision", fail closed
     ├── macro_calendar.py           Economic calendar events; affected_sectors() helper
     ├── earnings_advisor.py         Earnings risk and playbook
     ├── perf_advisor.py             Performance attribution and the 📊 Diagnostics cards; each card relays 🏠 Act Today's call through held_sell_relay (F-382), the alpha category picks title, metrics and order only
@@ -538,7 +539,6 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `EARNINGS_WEAK_TRIM_PCT` | 50.0 | The Act Today Sell-signal trim inside the earnings window (`sell_signal_trim`, SellSignalEitherOr 2026-12-22): a Sell (30 ≤ composite < `COMPOSITE_HOLD`) within `EARNINGS_IMMINENT_DAYS` of a confirmed report trims this % (a Strong Sell exits). Was the Pre-Earnings Playbook weak-composite REDUCE (deleted, never reachable). Named 2026-10-25; was `shares // 2` |
 | `SELL_SIGNAL_TRIM_PCT` | 25.0 | The Act Today Sell-signal trim (`sell_signal_trim`): % of the position trimmed for a Sell or Strong Sell outside the earnings window, netted against the sales since the last material buy (same convention as `DETERIORATION_TRIM_SUGGESTED_PCT`). Owner 2026-12-22 (SellSignalEitherOr Q2) |
 | `EARNINGS_STOP_COVER_FRAC` | 0.85 | Pre-Earnings Playbook — a stop gap below this fraction of the estimated earnings move reads "stop at risk" (MONITOR + `stop_at_risk`). Named 2026-10-25; was a bare `0.85` |
-| `MACRO_PROTECT_HALF_TRIM_PCT` | 50.0 | Macro Playbook `_action_detail` — % of shares trimmed on a PROTECT-mode event for a name not over `SINGLE_NAME_CEILING`. Named 2026-10-25; was `shares // 2` |
 | `EARNINGS_MIN_BEAT_RATE_ENTRY` | 70.0 | Catalyst Scanner (F-37b, Earnings Playbook Phase 3) — min historical beat rate for a watchlist name to surface as an Entry Candidate on 🔔 Catalyst Watch. Candidate filter, combined with composite ≥ `COMPOSITE_BUY` + reaction ≠ bearish; each candidate states the app's call (batch 1b C3d), never a call of its own |
 | `EARNINGS_HOLD_OR_ADD_MIN_NET_REVISIONS` | 2 | Pre-Earnings Playbook — minimum net analyst upgrades (90d) for the HOLD_OR_ADD verdict (with composite ≥ `COMPOSITE_STRONG_BUY`). Inside `EARNINGS_IMMINENT_DAYS` the same setup is returned as HOLD (S-D D6, no add into a report); the advisor never sizes an add |
 | `MACRO_IMMINENT_DAYS` | 3 | Hard suppress new picks in sectors with HIGH-impact macro within this window Since F-307 (2026-10-16) this also governs 📋 Watchlist ENTER NOW, its email and 📈 Analysis's not-held Buy size (shared `entry_eligibility`). |
